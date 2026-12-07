@@ -1,39 +1,141 @@
 import type { VNProject, VNSaveSlot } from '../types/vn';
 import { createStarterProject } from '../data/starterProject';
 
-const PROJECT_STORAGE_KEY = 'layarkisah_project_v1';
+const LEGACY_PROJECT_STORAGE_KEY = 'layarkisah_project_v1';
+const PROJECTS_STORAGE_KEY = 'narrastory_projects_v1';
+const ACTIVE_PROJECT_ID_KEY = 'narrastory_active_project_id_v1';
 const SAVES_STORAGE_KEY = 'layarkisah_saves_v1';
 
-export function loadProject(): VNProject {
-  if (typeof window === 'undefined') return createStarterProject();
+function isValidProject(candidate: unknown): candidate is VNProject {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const p = candidate as Partial<VNProject>;
+  return (
+    typeof p.id === 'string' &&
+    p.id.length > 0 &&
+    typeof p.title === 'string' &&
+    Array.isArray(p.scenes) &&
+    p.scenes.length > 0 &&
+    Array.isArray(p.characters) &&
+    Array.isArray(p.backgrounds)
+  );
+}
+
+export function createBlankProject(options?: {
+  title?: string;
+  subtitle?: string;
+  author?: string;
+}): VNProject {
+  const sceneId = createId('scene');
+  const title = options?.title?.trim() || 'Novel Baru';
+  const subtitle =
+    options?.subtitle?.trim() ||
+    'Proyek visual novel baru dengan karakter dan latar kosong.';
+  const author = options?.author?.trim() || 'Narra Story';
+
+  return {
+    id: createId('novel'),
+    title,
+    subtitle,
+    author,
+    coverBackgroundId: '',
+    startSceneId: sceneId,
+    updatedAt: new Date().toISOString(),
+    characters: [],
+    backgrounds: [],
+    scenes: [
+      {
+        id: sceneId,
+        title: 'Babak 1: Pembuka',
+        backgroundId: '',
+        backgroundFilter: 'none',
+        transition: 'fade',
+        nextSceneId: null,
+        choices: [],
+        lines: [
+          {
+            id: createId('line'),
+            speakerId: null,
+            text: 'Mulai tulis narasi pembuka ceritamu di sini. Tambahkan karakter di tab Karakter dan latar tempat di tab Latar.',
+            stageCharacters: [],
+            effect: 'none',
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export function loadProjects(): VNProject[] {
+  if (typeof window === 'undefined') return [createStarterProject()];
   try {
-    const raw = window.localStorage.getItem(PROJECT_STORAGE_KEY);
-    if (!raw) return createStarterProject();
-    const parsed = JSON.parse(raw) as VNProject;
-    if (
-      parsed &&
-      typeof parsed.title === 'string' &&
-      Array.isArray(parsed.scenes) &&
-      parsed.scenes.length > 0 &&
-      Array.isArray(parsed.characters) &&
-      Array.isArray(parsed.backgrounds)
-    ) {
-      return parsed;
+    const rawList = window.localStorage.getItem(PROJECTS_STORAGE_KEY);
+    if (rawList) {
+      const parsed = JSON.parse(rawList) as unknown;
+      if (Array.isArray(parsed)) {
+        const valid = parsed.filter(isValidProject);
+        if (valid.length > 0) return valid;
+      }
     }
-    return createStarterProject();
+
+    // Seamless migration from legacy single-project key
+    const legacyRaw = window.localStorage.getItem(LEGACY_PROJECT_STORAGE_KEY);
+    if (legacyRaw) {
+      const parsedLegacy = JSON.parse(legacyRaw) as unknown;
+      if (isValidProject(parsedLegacy)) {
+        return [parsedLegacy];
+      }
+    }
+    return [createStarterProject()];
   } catch {
-    return createStarterProject();
+    return [createStarterProject()];
   }
 }
 
-export function saveProject(project: VNProject): boolean {
+export function saveProjects(projects: VNProject[]): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    window.localStorage.setItem(PROJECT_STORAGE_KEY, JSON.stringify(project));
+    window.localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
     return true;
   } catch {
     return false;
   }
+}
+
+export function loadActiveProjectId(projects: VNProject[]): string {
+  const fallback = projects[0]?.id ?? '';
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const stored = window.localStorage.getItem(ACTIVE_PROJECT_ID_KEY);
+    if (stored && projects.some((p) => p.id === stored)) {
+      return stored;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveActiveProjectId(projectId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ACTIVE_PROJECT_ID_KEY, projectId);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadProject(): VNProject {
+  const list = loadProjects();
+  const activeId = loadActiveProjectId(list);
+  return list.find((p) => p.id === activeId) ?? list[0] ?? createStarterProject();
+}
+
+export function saveProject(project: VNProject): boolean {
+  const list = loadProjects();
+  const exists = list.some((p) => p.id === project.id);
+  const next = exists ? list.map((p) => (p.id === project.id ? project : p)) : [project, ...list];
+  saveActiveProjectId(project.id);
+  return saveProjects(next);
 }
 
 export function loadSaveSlots(): (VNSaveSlot | null)[] {

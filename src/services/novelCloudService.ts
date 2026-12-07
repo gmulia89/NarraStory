@@ -15,13 +15,15 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import type {
-  BackgroundFilter,
-  SceneTransition,
-  VNBackground,
-  VNCharacter,
-  VNProject,
-  VNScene,
+import {
+  CHARACTER_EXPRESSIONS,
+  type BackgroundFilter,
+  type CharacterExpression,
+  type SceneTransition,
+  type VNBackground,
+  type VNCharacter,
+  type VNProject,
+  type VNScene,
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
 
@@ -98,7 +100,7 @@ function clampString(val: string | undefined | null, maxLen: number, fallback = 
 
 function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; replaced: boolean } {
   const trimmed = (url ?? '').trim();
-  if (!trimmed) return { url: fallbackUrl, replaced: false };
+  if (!trimmed) return { url: '', replaced: false };
   if (
     trimmed.length <= 600 &&
     (trimmed.startsWith('/src/assets/') || trimmed.startsWith('https://'))
@@ -301,12 +303,30 @@ export async function publishNovelProject(
   const sanitizedChars: VNCharacter[] = project.characters.slice(0, 20).map((ch, idx) => {
     const imgRes = sanitizeImageUrl(ch.imageUrl, BUILTIN_ASSETS.charNadia);
     if (imgRes.replaced) replacedLocalImages++;
+
+    const sanitizedExpressions: Partial<Record<CharacterExpression, string>> = {};
+    if (ch.expressionImages && typeof ch.expressionImages === 'object') {
+      for (const expr of CHARACTER_EXPRESSIONS) {
+        if (expr.value === 'normal') continue;
+        const rawUrl = ch.expressionImages[expr.value];
+        if (typeof rawUrl === 'string' && rawUrl.trim()) {
+          const exprRes = sanitizeImageUrl(rawUrl, '');
+          if (exprRes.replaced) {
+            replacedLocalImages++;
+          } else if (exprRes.url) {
+            sanitizedExpressions[expr.value] = exprRes.url;
+          }
+        }
+      }
+    }
+
     return {
       id: sanitizeId(ch.id, `char-${idx + 1}`),
       name: clampString(ch.name, 60, `Karakter ${idx + 1}`),
       role: clampString(ch.role, 160),
       color: clampString(ch.color, 20, '#E8B86D'),
       imageUrl: imgRes.url,
+      expressionImages: sanitizedExpressions,
       spriteMode: ch.spriteMode,
     };
   });
@@ -324,9 +344,10 @@ export async function publishNovelProject(
   });
 
   const coverBg =
-    sanitizedBgs.find((b) => b.id === sanitizeId(project.coverBackgroundId, 'bg')) ??
-    sanitizedBgs[0];
-  const coverImageUrl = coverBg?.imageUrl ?? BUILTIN_ASSETS.bgStationSunset;
+    (project.coverBackgroundId
+      ? sanitizedBgs.find((b) => b.id === sanitizeId(project.coverBackgroundId, 'bg'))
+      : undefined) ?? sanitizedBgs[0];
+  const coverImageUrl = coverBg?.imageUrl ?? '';
 
   const novelId = options.existingNovelId
     ? sanitizeId(options.existingNovelId, 'novel')
@@ -382,10 +403,11 @@ export async function publishNovelProject(
         const sId = sceneIdMap.get(sc.id)!;
         const sceneRef = doc(db, 'novels', novelId, 'scenes', sId);
         const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
+        const resolvedBgId = sc.backgroundId || coverBg?.id || '';
         const payload = {
           order: idx,
           title: clampString(sc.title, 120, `Babak ${idx + 1}`),
-          backgroundId: sanitizeId(sc.backgroundId || coverBg?.id || '', 'bg'),
+          backgroundId: resolvedBgId ? sanitizeId(resolvedBgId, 'bg') : '',
           backgroundFilter: VALID_FILTERS.includes(sc.backgroundFilter)
             ? sc.backgroundFilter
             : 'none',
@@ -454,13 +476,14 @@ export async function publishNovelProject(
         const sId = sceneIdMap.get(sc.id)!;
         const sceneRef = doc(db, 'novels', novelId, 'scenes', sId);
         const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
+        const resolvedBgId = sc.backgroundId || coverBg?.id || '';
         batch.set(sceneRef, {
           id: sId,
           novelId,
           ownerId: user.uid,
           order: idx,
           title: clampString(sc.title, 120, `Babak ${idx + 1}`),
-          backgroundId: sanitizeId(sc.backgroundId || coverBg?.id || '', 'bg'),
+          backgroundId: resolvedBgId ? sanitizeId(resolvedBgId, 'bg') : '',
           backgroundFilter: VALID_FILTERS.includes(sc.backgroundFilter)
             ? sc.backgroundFilter
             : 'none',

@@ -1,14 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ImageOff, Sparkles } from 'lucide-react';
-import type {
-  BackgroundFilter,
-  CharacterExpression,
-  VNBackground,
-  VNCharacter,
-  VNChoice,
-  VNDialogueLine,
-  VNScene,
-  VNStageCharacter,
+import {
+  resolveCharacterImage,
+  type BackgroundFilter,
+  type CharacterExpression,
+  type VNBackground,
+  type VNCharacter,
+  type VNChoice,
+  type VNDialogueLine,
+  type VNScene,
+  type VNStageCharacter,
 } from '../types/vn';
 import { getCutoutSpriteUrl } from '../utils/spriteCutout';
 import { vnSound } from '../utils/soundFx';
@@ -43,6 +44,8 @@ const EXPRESSION_META: Record<
   terkejut: { label: 'Terkejut', transformClass: '-translate-y-2.5 scale-[1.03]', filterClass: '' },
   serius: { label: 'Serius', transformClass: 'translate-y-0.5', filterClass: 'contrast-[1.06]' },
   sedih: { label: 'Sedih', transformClass: 'translate-y-2', filterClass: 'saturate-[0.78] brightness-[0.92]' },
+  marah: { label: 'Marah', transformClass: '-translate-y-1 scale-[1.02]', filterClass: 'contrast-[1.08] saturate-[1.08]' },
+  malu: { label: 'Malu', transformClass: 'translate-y-1', filterClass: 'brightness-[1.03] saturate-[1.06]' },
 };
 
 interface StageSpriteProps {
@@ -60,23 +63,27 @@ function StageSprite({
   anySpeakerActive,
   compact,
 }: StageSpriteProps) {
-  const [resolvedUrl, setResolvedUrl] = useState<string>(character.imageUrl);
+  const { url: sourceImageUrl, isCustomExpression } = resolveCharacterImage(
+    character,
+    stageChar.expression,
+  );
+  const [resolvedUrl, setResolvedUrl] = useState<string>(sourceImageUrl);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
     setFailed(false);
-    if (character.spriteMode === 'cutout' && character.imageUrl) {
-      getCutoutSpriteUrl(character.imageUrl).then((url) => {
+    if (character.spriteMode === 'cutout' && sourceImageUrl) {
+      getCutoutSpriteUrl(sourceImageUrl).then((url) => {
         if (active) setResolvedUrl(url);
       });
     } else {
-      setResolvedUrl(character.imageUrl);
+      setResolvedUrl(sourceImageUrl);
     }
     return () => {
       active = false;
     };
-  }, [character.imageUrl, character.spriteMode]);
+  }, [sourceImageUrl, character.spriteMode]);
 
   const positionClass =
     stageChar.position === 'left'
@@ -86,6 +93,7 @@ function StageSprite({
         : 'left-1/2 -translate-x-1/2';
 
   const expr = EXPRESSION_META[stageChar.expression] ?? EXPRESSION_META.normal;
+  const activeFilterClass = isCustomExpression ? '' : expr.filterClass;
   const dimmed = anySpeakerActive && !isSpeaking;
 
   const isFramed = character.spriteMode === 'framed';
@@ -127,10 +135,10 @@ function StageSprite({
           >
             <img
               src={resolvedUrl}
-              alt={character.name}
+              alt={`${character.name} (${expr.label})`}
               referrerPolicy="no-referrer"
               onError={() => setFailed(true)}
-              className={`w-full aspect-[3/4] object-cover object-top ${expr.filterClass} ${
+              className={`w-full aspect-[3/4] object-cover object-top ${activeFilterClass} ${
                 stageChar.flipX ? '-scale-x-100' : ''
               }`}
             />
@@ -139,10 +147,10 @@ function StageSprite({
         ) : (
           <img
             src={resolvedUrl}
-            alt={character.name}
+            alt={`${character.name} (${expr.label})`}
             referrerPolicy="no-referrer"
             onError={() => setFailed(true)}
-            className={`w-full h-auto object-contain select-none drop-shadow-[0_14px_24px_rgba(0,0,0,0.65)] ${expr.filterClass} ${
+            className={`w-full h-auto object-contain select-none drop-shadow-[0_14px_24px_rgba(0,0,0,0.65)] ${activeFilterClass} ${
               stageChar.flipX ? '-scale-x-100' : ''
             }`}
             style={{

@@ -5,10 +5,14 @@ import { auth, signInWithGoogle, signOutUser } from './firebase';
 import type { AppView, VNProject, VNSaveSlot } from './types/vn';
 import { createStarterProject } from './data/starterProject';
 import {
-  loadProject,
+  createBlankProject,
+  createId,
+  loadActiveProjectId,
+  loadProjects,
   loadSaveSlots,
   persistSaveSlots,
-  saveProject,
+  saveActiveProjectId,
+  saveProjects,
 } from './utils/storage';
 import {
   fetchPublishedNovelFull,
@@ -42,7 +46,12 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const [project, setProject] = useState<VNProject>(() => loadProject());
+  const [projects, setProjects] = useState<VNProject[]>(() => loadProjects());
+  const [activeProjectId, setActiveProjectId] = useState<string>(() =>
+    loadActiveProjectId(projects),
+  );
+  const project = projects.find((p) => p.id === activeProjectId) ?? projects[0];
+
   const [saveSlots, setSaveSlots] = useState<(VNSaveSlot | null)[]>(() => loadSaveSlots());
   // Default to Public Gallery so anyone can browse & read without signing in
   const [activeView, setActiveView] = useState<AppView>('gallery');
@@ -98,9 +107,10 @@ export default function App() {
 
   useEffect(() => {
     if (isOwner) {
-      saveProject(project);
+      saveProjects(projects);
+      saveActiveProjectId(project.id);
     }
-  }, [project, isOwner]);
+  }, [projects, project.id, isOwner]);
 
   const openPublishedNovel = useCallback(async (novelId: string) => {
     setLoadingSharedNovel(true);
@@ -181,7 +191,65 @@ export default function App() {
 
   const handleUpdateProject = (updater: (prev: VNProject) => VNProject) => {
     if (!isOwner) return;
-    setProject((prev) => updater(prev));
+    setProjects((prevList) =>
+      prevList.map((item) => (item.id === project.id ? updater(item) : item)),
+    );
+  };
+
+  const handleSelectProject = (projectId: string) => {
+    if (!isOwner) return;
+    const found = projects.find((p) => p.id === projectId);
+    if (!found) return;
+    setActiveProjectId(found.id);
+    setSelectedSceneId(found.startSceneId || found.scenes[0]?.id || '');
+  };
+
+  const handleCreateProject = (options: {
+    title: string;
+    subtitle: string;
+    mode: 'blank' | 'starter';
+  }) => {
+    if (!isOwner) return;
+    const authorName = user?.displayName || 'Narra Story';
+    const created: VNProject =
+      options.mode === 'blank'
+        ? createBlankProject({
+            title: options.title,
+            subtitle: options.subtitle,
+            author: authorName,
+          })
+        : {
+            ...createStarterProject(),
+            id: createId('novel'),
+            title: options.title.trim() || 'Salinan Senja di Stasiun Kerta',
+            subtitle:
+              options.subtitle.trim() || createStarterProject().subtitle,
+            author: authorName,
+            publishedNovelId: undefined,
+            updatedAt: new Date().toISOString(),
+          };
+
+    setProjects((prev) => [created, ...prev]);
+    setActiveProjectId(created.id);
+    setSelectedSceneId(created.startSceneId || created.scenes[0]?.id || '');
+    setReaderNovel(null);
+    setNovelIdInUrl(null);
+    setActiveView('script');
+  };
+
+  const handleDeleteProject = (projectId: string) => {
+    if (!isOwner) return;
+    setProjects((prev) => {
+      const remaining = prev.filter((p) => p.id !== projectId);
+      const nextList =
+        remaining.length > 0
+          ? remaining
+          : [createBlankProject({ author: user?.displayName || 'Narra Story' })];
+      const nextActive = nextList[0];
+      setActiveProjectId(nextActive.id);
+      setSelectedSceneId(nextActive.startSceneId || nextActive.scenes[0]?.id || '');
+      return nextList;
+    });
   };
 
   const handleSaveSlot = (slotIdx: number, slot: VNSaveSlot) => {
@@ -228,7 +296,23 @@ export default function App() {
         ...loaded.project,
         publishedNovelId: loaded.summary.id,
       };
-      setProject(editable);
+      setProjects((prev) => {
+        const exists = prev.some(
+          (p) => p.id === editable.id || p.publishedNovelId === editable.publishedNovelId,
+        );
+        if (exists) {
+          return prev.map((p) =>
+            p.id === editable.id || p.publishedNovelId === editable.publishedNovelId
+              ? { ...editable, id: p.id }
+              : p,
+          );
+        }
+        return [editable, ...prev];
+      });
+      const existingMatch = projects.find(
+        (p) => p.id === editable.id || p.publishedNovelId === editable.publishedNovelId,
+      );
+      setActiveProjectId(existingMatch?.id ?? editable.id);
       setSelectedSceneId(editable.startSceneId || editable.scenes[0]?.id || '');
       setReaderNovel(null);
       setNovelIdInUrl(null);
@@ -240,15 +324,29 @@ export default function App() {
 
   const handleResetStarter = () => {
     if (!isOwner) return;
-    const starter = createStarterProject();
-    setProject(starter);
+    const starter: VNProject = {
+      ...createStarterProject(),
+      id: project.id,
+    };
+    setProjects((prev) => prev.map((p) => (p.id === project.id ? starter : p)));
     setSelectedSceneId(starter.startSceneId);
   };
 
   const handleImportProject = (imported: VNProject) => {
     if (!isOwner) return;
-    setProject(imported);
-    setSelectedSceneId(imported.startSceneId || imported.scenes[0]?.id || '');
+    const normalized: VNProject = {
+      ...imported,
+      id: imported.id || createId('novel'),
+      updatedAt: new Date().toISOString(),
+    };
+    setProjects((prev) => {
+      const exists = prev.some((p) => p.id === normalized.id);
+      return exists
+        ? prev.map((p) => (p.id === normalized.id ? normalized : p))
+        : [normalized, ...prev];
+    });
+    setActiveProjectId(normalized.id);
+    setSelectedSceneId(normalized.startSceneId || normalized.scenes[0]?.id || '');
   };
 
   const handleNavigate = (target: AppView) => {
@@ -399,13 +497,19 @@ export default function App() {
       <main className="flex-1">
         {activeView === 'script' && isOwner && (
           <ScriptStudio
+            key={project.id}
             project={project}
+            projects={projects}
             selectedSceneId={selectedSceneId}
             onSelectScene={setSelectedSceneId}
+            onSelectProject={handleSelectProject}
+            onCreateProject={handleCreateProject}
+            onDeleteProject={handleDeleteProject}
             onUpdateProject={handleUpdateProject}
             onPlayFromScene={handlePlayLocalFromScene}
             onResetStarter={handleResetStarter}
             onImportProject={handleImportProject}
+            onNavigateTab={(tab) => handleNavigate(tab)}
           />
         )}
 
@@ -438,7 +542,7 @@ export default function App() {
               </div>
             ) : (
               <VNPlayer
-                key={`${readerNovel?.summary.id ?? 'local'}-${playLaunchConfig.runKey}`}
+                key={`${readerNovel?.summary.id ?? project.id}-${playLaunchConfig.runKey}`}
                 project={activePlayerProject}
                 initialSceneId={playLaunchConfig.sceneId}
                 startImmediately={playLaunchConfig.immediate}
@@ -462,11 +566,19 @@ export default function App() {
         )}
 
         {activeView === 'characters' && isOwner && (
-          <CharacterStudio project={project} onUpdateProject={handleUpdateProject} />
+          <CharacterStudio
+            key={project.id}
+            project={project}
+            onUpdateProject={handleUpdateProject}
+          />
         )}
 
         {activeView === 'backgrounds' && isOwner && (
-          <BackgroundStudio project={project} onUpdateProject={handleUpdateProject} />
+          <BackgroundStudio
+            key={project.id}
+            project={project}
+            onUpdateProject={handleUpdateProject}
+          />
         )}
 
         {activeView === 'gallery' && (
@@ -483,18 +595,19 @@ export default function App() {
       {/* Owner-Only Publish Modal */}
       {showPublishModal && isOwner && (
         <PublishModal
+          key={project.id}
           project={project}
           user={user}
           onClose={() => setShowPublishModal(false)}
           onPublished={(novelId, authorName) => {
-            setProject((prev) => ({
+            handleUpdateProject((prev) => ({
               ...prev,
               author: authorName,
               publishedNovelId: novelId,
             }));
           }}
           onUnpublished={() => {
-            setProject((prev) => {
+            handleUpdateProject((prev) => {
               const next = { ...prev };
               delete next.publishedNovelId;
               return next;

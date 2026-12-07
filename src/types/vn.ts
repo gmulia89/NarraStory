@@ -1,6 +1,23 @@
 export type CharacterPosition = 'left' | 'center' | 'right';
 
-export type CharacterExpression = 'normal' | 'senang' | 'terkejut' | 'serius' | 'sedih';
+export type CharacterExpression =
+  | 'normal'
+  | 'senang'
+  | 'terkejut'
+  | 'serius'
+  | 'sedih'
+  | 'marah'
+  | 'malu';
+
+export const CHARACTER_EXPRESSIONS: { value: CharacterExpression; label: string }[] = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'senang', label: 'Senang' },
+  { value: 'sedih', label: 'Sedih' },
+  { value: 'terkejut', label: 'Terkejut' },
+  { value: 'serius', label: 'Serius' },
+  { value: 'marah', label: 'Marah' },
+  { value: 'malu', label: 'Malu' },
+];
 
 export type SpriteDisplayMode = 'cutout' | 'framed' | 'transparent';
 
@@ -16,7 +33,21 @@ export interface VNCharacter {
   role: string;
   color: string;
   imageUrl: string;
+  expressionImages?: Partial<Record<CharacterExpression, string>>;
   spriteMode: SpriteDisplayMode;
+}
+
+export function resolveCharacterImage(
+  character: VNCharacter,
+  expression: CharacterExpression = 'normal',
+): { url: string; isCustomExpression: boolean } {
+  if (expression !== 'normal') {
+    const customUrl = character.expressionImages?.[expression]?.trim();
+    if (customUrl) {
+      return { url: customUrl, isCustomExpression: true };
+    }
+  }
+  return { url: character.imageUrl, isCustomExpression: false };
 }
 
 export interface VNBackground {

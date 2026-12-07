@@ -1,6 +1,12 @@
 import { useRef, useState } from 'react';
-import { Plus, Trash2, Upload } from 'lucide-react';
-import type { SpriteDisplayMode, VNCharacter, VNProject } from '../types/vn';
+import { ImagePlus, Plus, Trash2, Upload, UserPlus, X } from 'lucide-react';
+import {
+  CHARACTER_EXPRESSIONS,
+  type CharacterExpression,
+  type SpriteDisplayMode,
+  type VNCharacter,
+  type VNProject,
+} from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
 import { createId, readImageFileAsDataUrl } from '../utils/storage';
 
@@ -17,13 +23,30 @@ const BUILTIN_PORTRAITS = [
   { label: 'Sinta', url: BUILTIN_ASSETS.charSinta },
 ];
 
+function countCharacterPhotos(char: VNCharacter): number {
+  const base = char.imageUrl?.trim() ? 1 : 0;
+  const extras = Object.entries(char.expressionImages ?? {}).filter(
+    ([key, val]) => key !== 'normal' && typeof val === 'string' && val.trim().length > 0,
+  ).length;
+  return base + extras;
+}
+
+function getSlotImageUrl(char: VNCharacter, expr: CharacterExpression): string {
+  if (expr === 'normal') return char.imageUrl || '';
+  return char.expressionImages?.[expr] || '';
+}
+
 export function CharacterStudio({ project, onUpdateProject }: CharacterStudioProps) {
   const [selectedId, setSelectedId] = useState<string>(project.characters[0]?.id ?? '');
+  const [activeExpression, setActiveExpression] = useState<CharacterExpression>('normal');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeChar =
     project.characters.find((c) => c.id === selectedId) ?? project.characters[0] ?? null;
+
+  const activeExprMeta =
+    CHARACTER_EXPRESSIONS.find((e) => e.value === activeExpression) ?? CHARACTER_EXPRESSIONS[0];
 
   const updateChar = (id: string, patch: Partial<VNCharacter>) => {
     onUpdateProject((prev) => ({
@@ -31,6 +54,45 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
       updatedAt: new Date().toISOString(),
       characters: prev.characters.map((c) => (c.id === id ? { ...c, ...patch } : c)),
     }));
+  };
+
+  const setExpressionImage = (
+    charId: string,
+    expr: CharacterExpression,
+    url: string,
+    nextSpriteMode?: SpriteDisplayMode,
+  ) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      characters: prev.characters.map((c) => {
+        if (c.id !== charId) return c;
+        if (expr === 'normal') {
+          return {
+            ...c,
+            imageUrl: url,
+            spriteMode: nextSpriteMode ?? c.spriteMode,
+          };
+        }
+        const nextMap = { ...(c.expressionImages ?? {}) };
+        if (url.trim()) {
+          nextMap[expr] = url;
+        } else {
+          delete nextMap[expr];
+        }
+        return {
+          ...c,
+          expressionImages: nextMap,
+          spriteMode: nextSpriteMode ?? c.spriteMode,
+        };
+      }),
+    }));
+  };
+
+  const handleSelectCharacter = (charId: string) => {
+    setSelectedId(charId);
+    setActiveExpression('normal');
+    setUploadError(null);
   };
 
   const handleAddCharacter = () => {
@@ -41,8 +103,9 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
       name: `Karakter ${project.characters.length + 1}`,
       role: 'Peran karakter dalam cerita',
       color,
-      imageUrl: BUILTIN_ASSETS.charNadia,
-      spriteMode: 'cutout',
+      imageUrl: '',
+      expressionImages: {},
+      spriteMode: 'framed',
     };
     onUpdateProject((prev) => ({
       ...prev,
@@ -50,10 +113,10 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
       characters: [...prev.characters, newChar],
     }));
     setSelectedId(newId);
+    setActiveExpression('normal');
   };
 
   const handleDeleteCharacter = (id: string) => {
-    if (project.characters.length <= 1) return;
     const remaining = project.characters.filter((c) => c.id !== id);
     onUpdateProject((prev) => ({
       ...prev,
@@ -70,6 +133,7 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
     }));
     if (selectedId === id) {
       setSelectedId(remaining[0]?.id ?? '');
+      setActiveExpression('normal');
     }
   };
 
@@ -80,16 +144,24 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
     try {
       const dataUrl = await readImageFileAsDataUrl(file, 960);
       const isPng = file.type === 'image/png' || file.type === 'image/webp';
-      updateChar(activeChar.id, {
-        imageUrl: dataUrl,
-        spriteMode: isPng ? 'transparent' : 'framed',
-      });
+      const suggestedMode: SpriteDisplayMode | undefined =
+        activeExpression === 'normal'
+          ? isPng
+            ? 'transparent'
+            : 'framed'
+          : undefined;
+      setExpressionImage(activeChar.id, activeExpression, dataUrl, suggestedMode);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Gagal mengunggah gambar.');
     } finally {
       e.target.value = '';
     }
   };
+
+  const activeSlotUrl = activeChar ? getSlotImageUrl(activeChar, activeExpression) : '';
+  const previewDisplayUrl = activeSlotUrl || activeChar?.imageUrl || '';
+  const usingFallbackPreview =
+    activeExpression !== 'normal' && !activeSlotUrl && Boolean(activeChar?.imageUrl);
 
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6">
@@ -102,7 +174,7 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
             Pemeran & Karakter
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Kelola potret karakter, warna nama di kotak dialog, serta mode tampilan sprite di panggung.
+            Tambahkan foto utama dan beberapa foto ekspresi berbeda (Senang, Sedih, Terkejut, Serius, Marah, Malu) untuk setiap tokoh.
           </p>
         </div>
 
@@ -116,134 +188,218 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] gap-6 items-start">
-        {/* Character Directory List */}
-        <div className="space-y-2.5">
-          {project.characters.map((char) => {
-            const isSelected = char.id === activeChar?.id;
-            return (
-              <button
-                key={char.id}
-                type="button"
-                onClick={() => setSelectedId(char.id)}
-                className={`w-full text-left p-3 rounded-xl border transition-colors flex items-center gap-3.5 ${
-                  isSelected
-                    ? 'bg-[#1A212E] border-white/20'
-                    : 'bg-[#151A23] border-white/8 hover:border-white/15'
-                }`}
-              >
-                <div className="w-14 h-16 rounded-lg overflow-hidden bg-[#0E1117] border border-white/10 shrink-0">
-                  {char.imageUrl ? (
-                    <img
-                      src={char.imageUrl}
-                      alt={char.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-top"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-sm font-semibold text-slate-400">
-                      {char.name.slice(0, 1)}
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold truncate" style={{ color: char.color }}>
-                    {char.name}
-                  </div>
-                  <p className="text-xs text-slate-400 line-clamp-2 mt-0.5 leading-snug">
-                    {char.role}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+      {project.characters.length === 0 ? (
+        <div className="rounded-xl bg-[#151A23] border border-white/8 p-10 text-center max-w-lg mx-auto space-y-4">
+          <UserPlus className="w-8 h-8 text-[#E8B86D] mx-auto" />
+          <h2
+            className="text-xl font-semibold text-white"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            Belum Ada Karakter di Proyek Ini
+          </h2>
+          <p className="text-sm text-slate-400 leading-relaxed">
+            Tambahkan karakter pertamamu, unggah foto utama beserta foto ekspresi dari perangkat atau tempel URL gambar{' '}
+            <code className="font-mono text-slate-300">https://</code>, lalu tampilkan di panggung cerita.
+          </p>
+          <button
+            type="button"
+            onClick={handleAddCharacter}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Karakter Pertama</span>
+          </button>
         </div>
-
-        {/* Character Detail Editor */}
-        {activeChar && (
-          <div className="rounded-xl bg-[#151A23] border border-white/8 p-6 grid grid-cols-1 md:grid-cols-[240px_minmax(0,1fr)] gap-6">
-            {/* Portrait Preview */}
-            <div className="space-y-3">
-              <div className="aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#0E1117] border border-white/10 relative">
-                {activeChar.imageUrl && (
-                  <img
-                    src={activeChar.imageUrl}
-                    alt={activeChar.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-top"
-                  />
-                )}
-              </div>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleUploadImage}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-white transition-colors"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Unggah Gambar Sendiri</span>
-              </button>
-
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
-                  Atau URL Gambar (https://)
-                </label>
-                <input
-                  type="url"
-                  value={activeChar.imageUrl.startsWith('https://') ? activeChar.imageUrl : ''}
-                  onChange={(e) => {
-                    const val = e.target.value.trim();
-                    if (val) {
-                      updateChar(activeChar.id, { imageUrl: val, spriteMode: 'framed' });
-                    }
-                  }}
-                  placeholder="https://contoh.com/karakter.png"
-                  className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                />
-              </div>
-
-              {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
-
-              <div className="pt-2">
-                <p className="text-[11px] text-slate-400 mb-2">Atau pilih ilustrasi bawaan:</p>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {BUILTIN_PORTRAITS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() =>
-                        updateChar(activeChar.id, {
-                          imageUrl: preset.url,
-                          spriteMode: 'cutout',
-                        })
-                      }
-                      className="rounded-md overflow-hidden border border-white/10 hover:border-[#DC4C3E] transition-colors aspect-[3/4]"
-                      title={preset.label}
-                    >
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] gap-6 items-start">
+          {/* Character Directory List */}
+          <div className="space-y-2.5">
+            {project.characters.map((char) => {
+              const isSelected = char.id === activeChar?.id;
+              const photoCount = countCharacterPhotos(char);
+              return (
+                <button
+                  key={char.id}
+                  type="button"
+                  onClick={() => handleSelectCharacter(char.id)}
+                  className={`w-full text-left p-3 rounded-xl border transition-colors flex items-center gap-3.5 ${
+                    isSelected
+                      ? 'bg-[#1A212E] border-white/20'
+                      : 'bg-[#151A23] border-white/8 hover:border-white/15'
+                  }`}
+                >
+                  <div className="w-14 h-16 rounded-lg overflow-hidden bg-[#0E1117] border border-white/10 shrink-0">
+                    {char.imageUrl ? (
                       <img
-                        src={preset.url}
-                        alt={preset.label}
+                        src={char.imageUrl}
+                        alt={char.name}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover object-top"
                       />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-sm font-semibold text-slate-300">
+                        <span
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-[#0E1117]"
+                          style={{ backgroundColor: char.color }}
+                        >
+                          {(char.name || '?').slice(0, 1).toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold truncate" style={{ color: char.color }}>
+                      {char.name}
+                    </div>
+                    <p className="text-xs text-slate-400 line-clamp-1 mt-0.5 leading-snug">
+                      {char.role}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
+                      {photoCount} foto tersimpan
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Character Detail Editor */}
+          {activeChar && (
+            <div className="rounded-xl bg-[#151A23] border border-white/8 p-5 sm:p-6 grid grid-cols-1 md:grid-cols-[248px_minmax(0,1fr)] gap-6">
+              {/* Portrait Preview & Active Expression Uploader */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-white">
+                    {activeExpression === 'normal'
+                      ? 'Foto Utama (Normal)'
+                      : `Ekspresi: ${activeExprMeta.label}`}
+                  </span>
+                  {activeSlotUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setExpressionImage(activeChar.id, activeExpression, '')}
+                      className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-red-400 transition-colors"
+                      title="Hapus foto untuk ekspresi ini"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Hapus Foto</span>
                     </button>
-                  ))}
+                  )}
+                </div>
+
+                <div className="aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#0E1117] border border-white/10 relative flex items-center justify-center">
+                  {previewDisplayUrl ? (
+                    <>
+                      <img
+                        src={previewDisplayUrl}
+                        alt={`${activeChar.name} (${activeExprMeta.label})`}
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover object-top transition-opacity ${
+                          usingFallbackPreview ? 'opacity-45' : 'opacity-100'
+                        }`}
+                      />
+                      {usingFallbackPreview && (
+                        <div className="absolute inset-x-3 bottom-3 rounded-lg bg-[#0E1117]/90 border border-white/12 px-3 py-2 text-center">
+                          <p className="text-[11px] text-slate-200 leading-snug">
+                            Belum ada foto khusus <strong>{activeExprMeta.label}</strong>. Saat ini memakai foto utama.
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="p-5 text-center space-y-2.5">
+                      <span
+                        className="w-14 h-14 rounded-full mx-auto flex items-center justify-center text-xl font-bold text-[#0E1117]"
+                        style={{ backgroundColor: activeChar.color }}
+                      >
+                        {(activeChar.name || '?').slice(0, 1).toUpperCase()}
+                      </span>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Belum ada foto untuk ekspresi {activeExprMeta.label}. Unggah gambar atau tempel URL di bawah.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUploadImage}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs font-semibold text-white transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {activeExpression === 'normal'
+                      ? 'Unggah Foto Utama'
+                      : `Unggah Foto ${activeExprMeta.label}`}
+                  </span>
+                </button>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    URL Foto {activeExprMeta.label} (https://)
+                  </label>
+                  <input
+                    type="url"
+                    value={activeSlotUrl.startsWith('https://') ? activeSlotUrl : ''}
+                    onChange={(e) => {
+                      const val = e.target.value.trim();
+                      setExpressionImage(
+                        activeChar.id,
+                        activeExpression,
+                        val,
+                        val && activeExpression === 'normal' ? 'framed' : undefined,
+                      );
+                    }}
+                    placeholder={`https://contoh.com/${activeExpression}.png`}
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                  />
+                </div>
+
+                {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
+
+                <div className="pt-2">
+                  <p className="text-[11px] text-slate-400 mb-2">
+                    Atau pilih ilustrasi bawaan untuk {activeExprMeta.label}:
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {BUILTIN_PORTRAITS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setExpressionImage(
+                            activeChar.id,
+                            activeExpression,
+                            preset.url,
+                            'cutout',
+                          )
+                        }
+                        className="rounded-md overflow-hidden border border-white/10 hover:border-[#DC4C3E] transition-colors aspect-[3/4]"
+                        title={preset.label}
+                      >
+                        <img
+                          src={preset.url}
+                          alt={preset.label}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-top"
+                        />
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Form Controls */}
-            <div className="space-y-5">
-              <div className="flex items-start justify-between gap-3">
-                <h2 className="text-base font-semibold text-white">Detail Karakter</h2>
-                {project.characters.length > 1 && (
+              {/* Form Controls & Expression Photo Bank */}
+              <div className="space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="text-base font-semibold text-white">Detail Karakter</h2>
                   <button
                     type="button"
                     onClick={() => handleDeleteCharacter(activeChar.id)}
@@ -252,96 +408,164 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Hapus</span>
                   </button>
-                )}
-              </div>
+                </div>
 
-              <div>
-                <label className="block text-xs text-slate-400 mb-1.5">Nama Karakter</label>
-                <input
-                  type="text"
-                  value={activeChar.name}
-                  onChange={(e) => updateChar(activeChar.id, { name: e.target.value })}
-                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-                />
-              </div>
+                {/* Multi-Photo Expression Selector Grid */}
+                <div className="rounded-lg bg-[#0E1117] border border-white/8 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">
+                      Koleksi Foto Ekspresi &amp; Emosi
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {countCharacterPhotos(activeChar)}/{CHARACTER_EXPRESSIONS.length} terisi
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Pilih kotak emosi di bawah lalu unggah foto atau tempel URL khusus. Saat menulis dialog di menu Naskah, pilihan ekspresi akan otomatis menampilkan foto tersebut.
+                  </p>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
+                    {CHARACTER_EXPRESSIONS.map((expr) => {
+                      const slotUrl = getSlotImageUrl(activeChar, expr.value);
+                      const isSelectedSlot = activeExpression === expr.value;
+                      return (
+                        <button
+                          key={expr.value}
+                          type="button"
+                          onClick={() => {
+                            setActiveExpression(expr.value);
+                            setUploadError(null);
+                          }}
+                          className={`group rounded-lg overflow-hidden border text-left transition-all ${
+                            isSelectedSlot
+                              ? 'border-[#DC4C3E] ring-1 ring-[#DC4C3E] bg-[#1A212E]'
+                              : 'border-white/10 hover:border-white/25 bg-[#151A23]'
+                          }`}
+                        >
+                          <div className="aspect-[3/4] w-full bg-[#0A0D12] overflow-hidden flex items-center justify-center relative">
+                            {slotUrl ? (
+                              <img
+                                src={slotUrl}
+                                alt={`${activeChar.name} ${expr.label}`}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover object-top"
+                              />
+                            ) : (
+                              <div className="flex flex-col items-center justify-center gap-1 text-slate-500 p-2 text-center">
+                                <ImagePlus className="w-4 h-4 opacity-70" />
+                                <span className="text-[10px] leading-tight">
+                                  {expr.value === 'normal' ? 'Kosong' : 'Utama'}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+                            <span
+                              className={`text-[11px] font-medium truncate ${
+                                isSelectedSlot ? 'text-white' : 'text-slate-300'
+                              }`}
+                            >
+                              {expr.label}
+                            </span>
+                            {slotUrl && (
+                              <span className="text-[10px] text-[#73C29B] shrink-0">Ada</span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-              <div>
-                <label className="block text-xs text-slate-400 mb-1.5">Catatan Peran</label>
-                <textarea
-                  rows={2}
-                  value={activeChar.role}
-                  onChange={(e) => updateChar(activeChar.id, { role: e.target.value })}
-                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-2">
-                  Warna Nama di Kotak Dialog
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {ACCENT_SWATCHES.map((swatch) => (
-                    <button
-                      key={swatch}
-                      type="button"
-                      onClick={() => updateChar(activeChar.id, { color: swatch })}
-                      className={`w-7 h-7 rounded-full border-2 transition-transform ${
-                        activeChar.color.toLowerCase() === swatch.toLowerCase()
-                          ? 'border-white scale-110'
-                          : 'border-transparent hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: swatch }}
-                      aria-label={`Pilih warna ${swatch}`}
-                    />
-                  ))}
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Nama Karakter</label>
                   <input
-                    type="color"
-                    value={activeChar.color}
-                    onChange={(e) => updateChar(activeChar.id, { color: e.target.value })}
-                    className="w-8 h-8 rounded bg-transparent border-0 cursor-pointer"
-                    aria-label="Pilih warna kustom"
+                    type="text"
+                    value={activeChar.name}
+                    onChange={(e) => updateChar(activeChar.id, { name: e.target.value })}
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs text-slate-400 mb-1.5">
-                  Mode Tampilan di Panggung
-                </label>
-                <select
-                  value={activeChar.spriteMode}
-                  onChange={(e) =>
-                    updateChar(activeChar.id, {
-                      spriteMode: e.target.value as SpriteDisplayMode,
-                    })
-                  }
-                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-                >
-                  <option value="cutout">Potong Latar Otomatis (Ilustrasi latar polos)</option>
-                  <option value="framed">Bingkai Potret (Foto / latar bebas)</option>
-                  <option value="transparent">Transparan Langsung (PNG tanpa latar)</option>
-                </select>
-              </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Catatan Peran</label>
+                  <textarea
+                    rows={2}
+                    value={activeChar.role}
+                    onChange={(e) => updateChar(activeChar.id, { role: e.target.value })}
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                  />
+                </div>
 
-              {/* Mini Nameplate Preview */}
-              <div className="pt-4 border-t border-white/8">
-                <p className="text-xs text-slate-400 mb-2">Pratinjau Kotak Nama</p>
-                <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-4">
-                  <div
-                    className="text-sm font-semibold mb-1"
-                    style={{ color: activeChar.color }}
-                  >
-                    {activeChar.name || 'Tanpa Nama'}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-2">
+                      Warna Nama di Kotak Dialog
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {ACCENT_SWATCHES.map((swatch) => (
+                        <button
+                          key={swatch}
+                          type="button"
+                          onClick={() => updateChar(activeChar.id, { color: swatch })}
+                          className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                            activeChar.color.toLowerCase() === swatch.toLowerCase()
+                              ? 'border-white scale-110'
+                              : 'border-transparent hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: swatch }}
+                          aria-label={`Pilih warna ${swatch}`}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={activeChar.color}
+                        onChange={(e) => updateChar(activeChar.id, { color: e.target.value })}
+                        className="w-8 h-8 rounded bg-transparent border-0 cursor-pointer"
+                        aria-label="Pilih warna kustom"
+                      />
+                    </div>
                   </div>
-                  <p className="text-sm text-slate-200">
-                    “Halo! Begini tampilan nama dan warna dialogku saat tampil di panggung cerita.”
-                  </p>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">
+                      Mode Tampilan di Panggung
+                    </label>
+                    <select
+                      value={activeChar.spriteMode}
+                      onChange={(e) =>
+                        updateChar(activeChar.id, {
+                          spriteMode: e.target.value as SpriteDisplayMode,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                    >
+                      <option value="cutout">Potong Latar Otomatis (Ilustrasi latar polos)</option>
+                      <option value="framed">Bingkai Potret (Foto / latar bebas)</option>
+                      <option value="transparent">Transparan Langsung (PNG tanpa latar)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Mini Nameplate Preview */}
+                <div className="pt-4 border-t border-white/8">
+                  <p className="text-xs text-slate-400 mb-2">Pratinjau Kotak Nama</p>
+                  <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-4">
+                    <div
+                      className="text-sm font-semibold mb-1"
+                      style={{ color: activeChar.color }}
+                    >
+                      {activeChar.name || 'Tanpa Nama'}
+                    </div>
+                    <p className="text-sm text-slate-200">
+                      “Halo! Begini tampilan nama dan warna dialogku saat tampil di panggung cerita.”
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

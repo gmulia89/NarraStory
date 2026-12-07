@@ -566,13 +566,15 @@ export function VNPlayer({
         {gameState === 'TITLE_MENU' && (
           <div className="relative w-full flex flex-col md:block md:aspect-video md:overflow-hidden">
             <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
-              {coverBg?.imageUrl && (
+              {coverBg?.imageUrl ? (
                 <img
                   src={coverBg.imageUrl}
                   alt={project.title}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover scale-[1.01]"
                 />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-[#1C2434] via-[#121722] to-[#0A0D12]" />
               )}
               <div className="absolute inset-0 bg-gradient-to-t from-[#0A0D12]/80 via-transparent to-transparent md:from-[#0A0D12] md:via-[#0A0D12]/55 md:to-[#0A0D12]/20" />
               <div className="hidden md:block absolute inset-0 bg-gradient-to-r from-[#0A0D12]/85 via-[#0A0D12]/35 to-transparent" />

@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Copy,
   Download,
+  FilePlus2,
   FlipHorizontal2,
   GitBranch,
   Play,
@@ -16,42 +17,45 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type {
-  BackgroundFilter,
-  CharacterExpression,
-  CharacterPosition,
-  StageEffect,
-  VNChoice,
-  VNDialogueLine,
-  VNProject,
-  VNScene,
-  VNStageCharacter,
+import {
+  CHARACTER_EXPRESSIONS,
+  resolveCharacterImage,
+  type BackgroundFilter,
+  type CharacterExpression,
+  type CharacterPosition,
+  type StageEffect,
+  type VNChoice,
+  type VNDialogueLine,
+  type VNProject,
+  type VNScene,
+  type VNStageCharacter,
 } from '../types/vn';
 import { VNStage } from './VNStage';
 import { createId, exportProjectJson } from '../utils/storage';
 
 interface ScriptStudioProps {
   project: VNProject;
+  projects: VNProject[];
   selectedSceneId: string;
   onSelectScene: (sceneId: string) => void;
+  onSelectProject: (projectId: string) => void;
+  onCreateProject: (options: {
+    title: string;
+    subtitle: string;
+    mode: 'blank' | 'starter';
+  }) => void;
+  onDeleteProject: (projectId: string) => void;
   onUpdateProject: (updater: (prev: VNProject) => VNProject) => void;
   onPlayFromScene: (sceneId: string) => void;
   onResetStarter: () => void;
   onImportProject: (imported: VNProject) => void;
+  onNavigateTab: (tab: 'characters' | 'backgrounds') => void;
 }
 
 const POSITIONS: { value: CharacterPosition; label: string }[] = [
   { value: 'left', label: 'Kiri' },
   { value: 'center', label: 'Tengah' },
   { value: 'right', label: 'Kanan' },
-];
-
-const EXPRESSIONS: { value: CharacterExpression; label: string }[] = [
-  { value: 'normal', label: 'Normal' },
-  { value: 'senang', label: 'Senang' },
-  { value: 'terkejut', label: 'Terkejut' },
-  { value: 'serius', label: 'Serius' },
-  { value: 'sedih', label: 'Sedih' },
 ];
 
 const FILTERS: { value: BackgroundFilter; label: string }[] = [
@@ -70,12 +74,17 @@ const EFFECTS: { value: StageEffect; label: string }[] = [
 
 export function ScriptStudio({
   project,
+  projects,
   selectedSceneId,
   onSelectScene,
+  onSelectProject,
+  onCreateProject,
+  onDeleteProject,
   onUpdateProject,
   onPlayFromScene,
   onResetStarter,
   onImportProject,
+  onNavigateTab,
 }: ScriptStudioProps) {
   const activeScene =
     project.scenes.find((s) => s.id === selectedSceneId) ?? project.scenes[0] ?? null;
@@ -83,8 +92,29 @@ export function ScriptStudio({
   const [selectedLineIndex, setSelectedLineIndex] = useState<number>(0);
   const [previewChoices, setPreviewChoices] = useState<boolean>(false);
   const [showProjectSettings, setShowProjectSettings] = useState<boolean>(false);
+  const [showNewProjectModal, setShowNewProjectModal] = useState<boolean>(false);
+  const [newProjectTitle, setNewProjectTitle] = useState<string>('');
+  const [newProjectSubtitle, setNewProjectSubtitle] = useState<string>('');
+  const [newProjectMode, setNewProjectMode] = useState<'blank' | 'starter'>('blank');
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleOpenNewProjectModal = () => {
+    setNewProjectTitle('');
+    setNewProjectSubtitle('');
+    setNewProjectMode('blank');
+    setShowNewProjectModal(true);
+  };
+
+  const handleSubmitNewProject = (e: React.FormEvent) => {
+    e.preventDefault();
+    onCreateProject({
+      title: newProjectTitle.trim() || 'Novel Baru',
+      subtitle: newProjectSubtitle.trim(),
+      mode: newProjectMode,
+    });
+    setShowNewProjectModal(false);
+  };
 
   const safeLineIndex = activeScene
     ? Math.min(selectedLineIndex, Math.max(0, activeScene.lines.length - 1))
@@ -346,8 +376,37 @@ export function ScriptStudio({
       <div className="grid grid-cols-1 lg:grid-cols-[276px_minmax(0,1fr)_312px] gap-5 items-start">
         {/* LEFT COLUMN: STORY OUTLINE & DIALOGUE LIST */}
         <aside className="rounded-xl bg-[#151A23] border border-white/8 overflow-hidden flex flex-col">
-          {/* Project Header Summary */}
-          <div className="p-4 border-b border-white/8">
+          {/* Project Switcher & Header Summary */}
+          <div className="p-4 border-b border-white/8 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-300">
+                Proyek Novel ({projects.length})
+              </span>
+              <button
+                type="button"
+                onClick={handleOpenNewProjectModal}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+                <span>Novel Baru</span>
+              </button>
+            </div>
+
+            {projects.length > 1 && (
+              <select
+                aria-label="Pilih proyek novel"
+                value={project.id}
+                onChange={(e) => onSelectProject(e.target.value)}
+                className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none focus:border-[#DC4C3E]"
+              >
+                {projects.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title} ({item.scenes.length} babak)
+                  </option>
+                ))}
+              </select>
+            )}
+
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h2
@@ -357,7 +416,8 @@ export function ScriptStudio({
                   {project.title}
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                  {project.scenes.length} babak · {project.characters.length} karakter
+                  {project.scenes.length} babak · {project.characters.length} karakter ·{' '}
+                  {project.backgrounds.length} latar
                 </p>
               </div>
               <button
@@ -715,26 +775,37 @@ export function ScriptStudio({
                     Karakter di Panggung
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {project.characters.map((char) => {
-                      const onStage = activeLine.stageCharacters.some(
-                        (sc) => sc.characterId === char.id,
-                      );
-                      return (
-                        <button
-                          key={char.id}
-                          type="button"
-                          onClick={() => handleToggleStageCharacter(char.id)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                            onStage
-                              ? 'bg-white/15 text-white border border-white/25'
-                              : 'bg-[#0E1117] text-slate-400 hover:text-white border border-white/8'
-                          }`}
-                        >
-                          <UserPlus className="w-3 h-3" />
-                          <span>{char.name}</span>
-                        </button>
-                      );
-                    })}
+                    {project.characters.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('characters')}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[#0E1117] text-[#E8B86D] hover:text-white border border-white/10 transition-colors whitespace-nowrap"
+                      >
+                        <UserPlus className="w-3 h-3" />
+                        <span>Belum ada karakter · Tambah di Tab Karakter</span>
+                      </button>
+                    ) : (
+                      project.characters.map((char) => {
+                        const onStage = activeLine.stageCharacters.some(
+                          (sc) => sc.characterId === char.id,
+                        );
+                        return (
+                          <button
+                            key={char.id}
+                            type="button"
+                            onClick={() => handleToggleStageCharacter(char.id)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                              onStage
+                                ? 'bg-white/15 text-white border border-white/25'
+                                : 'bg-[#0E1117] text-slate-400 hover:text-white border border-white/8'
+                            }`}
+                          >
+                            <UserPlus className="w-3 h-3" />
+                            <span>{char.name}</span>
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 
@@ -743,17 +814,37 @@ export function ScriptStudio({
                     {activeLine.stageCharacters.map((sc) => {
                       const char = project.characters.find((c) => c.id === sc.characterId);
                       if (!char) return null;
+                      const resolvedThumb = resolveCharacterImage(char, sc.expression);
                       return (
                         <div
                           key={sc.characterId}
                           className="py-2.5 flex flex-wrap items-center justify-between gap-2"
                         >
-                          <span
-                            className="text-xs font-semibold min-w-[76px]"
-                            style={{ color: char.color }}
-                          >
-                            {char.name}
-                          </span>
+                          <div className="flex items-center gap-2 min-w-[96px]">
+                            <div className="w-6 h-8 rounded overflow-hidden bg-[#151A23] border border-white/10 shrink-0 flex items-center justify-center">
+                              {resolvedThumb.url ? (
+                                <img
+                                  src={resolvedThumb.url}
+                                  alt={char.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover object-top"
+                                />
+                              ) : (
+                                <span
+                                  className="text-[10px] font-bold"
+                                  style={{ color: char.color }}
+                                >
+                                  {char.name.slice(0, 1).toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className="text-xs font-semibold truncate"
+                              style={{ color: char.color }}
+                            >
+                              {char.name}
+                            </span>
+                          </div>
 
                           <div className="flex flex-wrap items-center gap-2">
                             {/* Position segmented control */}
@@ -786,11 +877,16 @@ export function ScriptStudio({
                               }
                               className="rounded-md bg-[#151A23] border border-white/10 px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-[#DC4C3E]"
                             >
-                              {EXPRESSIONS.map((ex) => (
-                                <option key={ex.value} value={ex.value}>
-                                  {ex.label}
-                                </option>
-                              ))}
+                              {CHARACTER_EXPRESSIONS.map((ex) => {
+                                const hasCustomPhoto =
+                                  ex.value !== 'normal' &&
+                                  Boolean(char.expressionImages?.[ex.value]?.trim());
+                                return (
+                                  <option key={ex.value} value={ex.value}>
+                                    {hasCustomPhoto ? `${ex.label} · Foto khusus` : ex.label}
+                                  </option>
+                                );
+                              })}
                             </select>
 
                             {/* Flip button */}
@@ -849,7 +945,18 @@ export function ScriptStudio({
             </div>
 
             <div>
-              <label className="block text-xs text-slate-400 mb-1.5">Latar Tempat</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs text-slate-400">Latar Tempat</label>
+                {project.backgrounds.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('backgrounds')}
+                    className="text-[11px] font-medium text-[#E8B86D] hover:text-white transition-colors"
+                  >
+                    + Tambah Latar
+                  </button>
+                )}
+              </div>
               <select
                 value={activeScene.backgroundId}
                 onChange={(e) =>
@@ -857,6 +964,9 @@ export function ScriptStudio({
                 }
                 className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
               >
+                {(project.backgrounds.length === 0 || !activeScene.backgroundId) && (
+                  <option value="">(Belum ada latar dipilih)</option>
+                )}
                 {project.backgrounds.map((bg) => (
                   <option key={bg.id} value={bg.id}>
                     {bg.name}
@@ -1124,6 +1234,9 @@ export function ScriptStudio({
                     }
                     className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                   >
+                    {(project.backgrounds.length === 0 || !project.coverBackgroundId) && (
+                      <option value="">(Belum ada latar sampul)</option>
+                    )}
                     {project.backgrounds.map((bg) => (
                       <option key={bg.id} value={bg.id}>
                         {bg.name}
@@ -1167,19 +1280,144 @@ export function ScriptStudio({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetStarter();
-                    setShowProjectSettings(false);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-red-400 transition-colors whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Muat Ulang Contoh</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {projects.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteProject(project.id);
+                        setShowProjectSettings(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-red-400 transition-colors whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus Proyek</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetStarter();
+                      setShowProjectSettings(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-amber-300 transition-colors whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Isi Contoh</span>
+                  </button>
+                </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* NEW NOVEL PROJECT MODAL */}
+      {showNewProjectModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowNewProjectModal(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl bg-[#151A23] border border-white/12 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-white/8">
+              <div>
+                <h3 className="text-base font-semibold text-white">Buat Proyek Novel Baru</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Proyek novel lama tetap tersimpan dan bisa dipilih kembali kapan saja
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewProjectModal(false)}
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/8"
+                aria-label="Tutup jendela novel baru"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitNewProject} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1.5">Judul Novel Baru</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={newProjectTitle}
+                  onChange={(e) => setNewProjectTitle(e.target.value)}
+                  placeholder="Contoh: Rahasia Kota Hujan"
+                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1.5">
+                  Sinopsis Singkat (Opsional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newProjectSubtitle}
+                  onChange={(e) => setNewProjectSubtitle(e.target.value)}
+                  placeholder="Gambaran singkat cerita visual novel barumu..."
+                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-2">Isi Awal Proyek</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setNewProjectMode('blank')}
+                    className={`text-left p-3.5 rounded-lg border transition-colors ${
+                      newProjectMode === 'blank'
+                        ? 'bg-[#1D2432] border-[#DC4C3E] text-white'
+                        : 'bg-[#0E1117] border-white/10 text-slate-300 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">Proyek Kosong</div>
+                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                      Karakter kosong & latar kosong. Siap diisi karakter dan latar barumu sendiri.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setNewProjectMode('starter')}
+                    className={`text-left p-3.5 rounded-lg border transition-colors ${
+                      newProjectMode === 'starter'
+                        ? 'bg-[#1D2432] border-[#DC4C3E] text-white'
+                        : 'bg-[#0E1117] border-white/10 text-slate-300 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">Salin dari Contoh</div>
+                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                      Menyertakan 3 karakter bawaan, 3 latar contoh, dan struktur babak cabang.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-white/8 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewProjectModal(false)}
+                  className="px-4 py-2 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-slate-200 transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>Buat Proyek Novel</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
