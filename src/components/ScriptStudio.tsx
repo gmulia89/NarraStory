@@ -52,6 +52,13 @@ const READY_AUDIO_TRACKS = [
   },
 ];
 
+const READY_VIDEO_TRACKS = [
+  {
+    label: 'Alice1.mp4 (Video Terunggah)',
+    url: '/assets/aistudio/Alice1_f1687f07.mp4',
+  },
+];
+
 interface ScriptStudioProps {
   project: VNProject;
   projects: VNProject[];
@@ -1567,9 +1574,39 @@ export function ScriptStudio({
                       coverVideoUrl: normalized.url,
                     }));
                   }}
-                  placeholder="Tempel link bagikan Google Drive video (MP4/WebM) atau URL https://..."
+                  placeholder="Tempel link bagikan Google Drive video (MP4/WebM), URL https://, atau pilih video terunggah..."
                   className="w-full rounded-md bg-[#151A23] border border-white/10 px-2.5 py-2 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
                 />
+
+                {/* Ready-to-use uploaded cover videos */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {READY_VIDEO_TRACKS.map((track) => {
+                    const isActiveTrack = project.coverVideoUrl === track.url;
+                    return (
+                      <button
+                        key={track.url}
+                        type="button"
+                        onClick={() => {
+                          setCoverVideoGdriveNotice(null);
+                          setCoverVideoError(null);
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            updatedAt: new Date().toISOString(),
+                            coverVideoUrl: track.url,
+                          }));
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+                          isActiveTrack
+                            ? 'bg-[#E8B86D]/18 border-[#E8B86D]/45 text-[#E8B86D]'
+                            : 'bg-[#151A23] border-white/10 text-slate-300 hover:text-white hover:border-white/20'
+                        }`}
+                      >
+                        <Film className="w-3 h-3" />
+                        <span>Pakai {track.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
                 {coverVideoGdriveNotice ? (
                   <p className="text-[11px] text-[#73C29B] leading-snug">

@@ -76,7 +76,6 @@ export function CoverVideoMedia({
 
     videoEl.muted = true;
     videoEl.defaultMuted = true;
-    videoEl.load();
     void videoEl.play().catch(() => {
       // Browser may wait for canplay/viewport visibility; handled gracefully
     });
