@@ -249,3 +249,76 @@ export async function diagnoseAudioFailure(rawUrl: string): Promise<string> {
 
   return 'Audio Google Drive gagal diputar. Pastikan akses file diatur ke "Siapa saja yang memiliki link" dan format file adalah MP3/OGG/WAV.';
 }
+
+export type NormalizedVideoUrlResult = NormalizedAudioUrlResult;
+
+/**
+ * Automatically converts Google Drive share links into a canonical direct video URL
+ * (`https://docs.google.com/uc?export=download&id={ID}`), preserving `resourcekey` if present.
+ */
+export function normalizeVideoUrl(rawUrl: string): NormalizedVideoUrlResult {
+  return normalizeAudioUrl(rawUrl);
+}
+
+/**
+ * Builds an ordered list of playable HTML5 video URLs.
+ * For Google Drive videos, uses the same-origin `/api/gdrive-video?id=...` Range-capable proxy first
+ * (handling large-file confirmation tokens and MIME headers cleanly), then falls back to direct Drive URLs.
+ */
+export function getVideoPlaybackCandidates(rawUrl: string | undefined | null): string[] {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return [];
+
+  const fileId = extractGoogleDriveFileId(trimmed);
+  if (fileId) {
+    const resourceKey = extractGoogleDriveResourceKey(trimmed);
+    const rkSuffix = resourceKey ? `&resourcekey=${encodeURIComponent(resourceKey)}` : '';
+    return [
+      `/api/gdrive-video?id=${encodeURIComponent(fileId)}${rkSuffix}`,
+      `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t${rkSuffix}`,
+      `https://docs.google.com/uc?export=download&id=${fileId}${rkSuffix}`,
+    ];
+  }
+
+  if (trimmed.startsWith('https://') || trimmed.startsWith('/')) {
+    return [trimmed];
+  }
+
+  return [];
+}
+
+/**
+ * Probes the same-origin video proxy after playback failure to return an accurate Indonesian message.
+ */
+export async function diagnoseVideoFailure(rawUrl: string): Promise<string> {
+  const fileId = extractGoogleDriveFileId(rawUrl);
+  if (!fileId) {
+    return 'Video gagal diputar. Pastikan tautan mengarah langsung ke file video MP4/WebM yang dapat diakses publik.';
+  }
+
+  const resourceKey = extractGoogleDriveResourceKey(rawUrl);
+  const rkSuffix = resourceKey ? `&resourcekey=${encodeURIComponent(resourceKey)}` : '';
+  const probeUrl = `/api/gdrive-video?id=${encodeURIComponent(fileId)}${rkSuffix}`;
+
+  try {
+    const resp = await fetch(probeUrl, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-1' },
+      cache: 'no-store',
+    });
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const data = (await resp.json()) as { error?: string };
+      if (typeof data.error === 'string' && data.error.trim()) {
+        return data.error.trim();
+      }
+    }
+    if (resp.status === 403) {
+      return 'File video Google Drive masih terkunci/privat. Ubah izin berbagi menjadi "Siapa saja yang memiliki link" (Pelihat).';
+    }
+  } catch {
+    // Fallback below
+  }
+
+  return 'Video Google Drive gagal diputar. Pastikan akses file diatur ke "Siapa saja yang memiliki link" dan format file adalah MP4/WebM.';
+}

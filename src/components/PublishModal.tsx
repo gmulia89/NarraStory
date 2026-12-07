@@ -169,6 +169,7 @@ export function PublishModal({
             <p className="text-xs text-slate-500 mt-2 font-mono tabular-nums">
               {project.scenes.length} babak · {project.characters.length} karakter ·{' '}
               {project.backgrounds.length} latar
+              {project.coverVideoUrl ? ' · Video sampul' : ''}
             </p>
           </div>
 

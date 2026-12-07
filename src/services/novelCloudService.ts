@@ -26,7 +26,7 @@ import {
   type VNScene,
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
-import { normalizeAudioUrl, normalizeImageUrl } from '../utils/imageUrl';
+import { normalizeAudioUrl, normalizeImageUrl, normalizeVideoUrl } from '../utils/imageUrl';
 
 export const OWNER_EMAIL = 'giri.muliawan@gmail.com';
 
@@ -47,6 +47,7 @@ export interface PublishedNovelSummary {
   title: string;
   subtitle: string;
   coverImageUrl: string;
+  coverVideoUrl?: string;
   coverBackgroundId: string;
   startSceneId: string;
   status: PublishVisibility;
@@ -123,6 +124,18 @@ function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; repl
 
 function sanitizeAudioUrl(url: string | undefined | null): string {
   const normalized = normalizeAudioUrl(url ?? '').url;
+  if (!normalized) return '';
+  if (
+    normalized.length <= 600 &&
+    (normalized.startsWith('https://') || normalized.startsWith('/assets/'))
+  ) {
+    return normalized;
+  }
+  return '';
+}
+
+function sanitizeVideoUrl(url: string | undefined | null): string {
+  const normalized = normalizeVideoUrl(url ?? '').url;
   if (!normalized) return '';
   if (
     normalized.length <= 600 &&
@@ -395,6 +408,7 @@ export async function publishNovelProject(
         title: clampString(project.title, 120, 'Visual Novel Tanpa Judul'),
         subtitle: clampString(project.subtitle, 300),
         coverImageUrl: coverImageUrl.slice(0, 600),
+        coverVideoUrl: sanitizeVideoUrl(project.coverVideoUrl),
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
         status: options.status,
@@ -480,6 +494,7 @@ export async function publishNovelProject(
         title: clampString(project.title, 120, 'Visual Novel Tanpa Judul'),
         subtitle: clampString(project.subtitle, 300),
         coverImageUrl: coverImageUrl.slice(0, 600),
+        coverVideoUrl: sanitizeVideoUrl(project.coverVideoUrl),
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
         status: options.status,
@@ -657,6 +672,7 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
       subtitle: summary.subtitle,
       author: summary.authorName,
       coverBackgroundId: summary.coverBackgroundId,
+      coverVideoUrl: summary.coverVideoUrl || undefined,
       startSceneId: summary.startSceneId,
       characters: summary.characters ?? [],
       backgrounds: summary.backgrounds ?? [],

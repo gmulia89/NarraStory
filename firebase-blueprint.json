@@ -35,6 +35,10 @@
           "type": "string",
           "maxLength": 600
         },
+        "coverVideoUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
         "coverBackgroundId": {
           "type": "string",
           "maxLength": 128

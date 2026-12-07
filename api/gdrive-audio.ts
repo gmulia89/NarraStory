@@ -27,16 +27,27 @@ function isTrustedGoogleHost(rawUrl: string): boolean {
   }
 }
 
-function inferAudioContentType(
+export type GdriveMediaKind = 'audio' | 'video';
+
+function inferMediaContentType(
   rawContentType: string,
   contentDisposition: string | null,
+  kind: GdriveMediaKind,
 ): string {
   const cleaned = rawContentType.split(';')[0]?.trim().toLowerCase() ?? '';
-  if (cleaned.startsWith('audio/') || cleaned.startsWith('video/')) {
+  if (cleaned.startsWith('video/') || cleaned.startsWith('audio/')) {
     return cleaned;
   }
 
   const disp = (contentDisposition ?? '').toLowerCase();
+  if (kind === 'video') {
+    if (disp.includes('.webm')) return 'video/webm';
+    if (disp.includes('.ogv') || disp.includes('.ogg')) return 'video/ogg';
+    if (disp.includes('.mov')) return 'video/mp4';
+    if (disp.includes('.m4v') || disp.includes('.mp4')) return 'video/mp4';
+    return 'video/mp4';
+  }
+
   if (disp.includes('.ogg') || disp.includes('.oga')) return 'audio/ogg';
   if (disp.includes('.wav')) return 'audio/wav';
   if (disp.includes('.m4a') || disp.includes('.mp4')) return 'audio/mp4';
@@ -46,7 +57,7 @@ function inferAudioContentType(
   return 'audio/mpeg';
 }
 
-function isNonAudioPayloadType(rawContentType: string): boolean {
+function isNonMediaPayloadType(rawContentType: string): boolean {
   const cleaned = rawContentType.split(';')[0]?.trim().toLowerCase() ?? '';
   return (
     cleaned.includes('text/html') ||
@@ -156,14 +167,15 @@ function sendJson(res: ServerResponse, statusCode: number, body: Record<string, 
   res.end(JSON.stringify(body));
 }
 
-function pipeAudioResponse(
+function pipeMediaResponse(
   req: IncomingMessage,
   res: ServerResponse,
   upstream: Response,
+  kind: GdriveMediaKind,
 ): void {
   const rawContentType = upstream.headers.get('content-type') || '';
   const contentDisposition = upstream.headers.get('content-disposition');
-  const resolvedContentType = inferAudioContentType(rawContentType, contentDisposition);
+  const resolvedContentType = inferMediaContentType(rawContentType, contentDisposition, kind);
 
   res.statusCode = upstream.status;
   res.setHeader('Content-Type', resolvedContentType);
@@ -199,14 +211,15 @@ function pipeAudioResponse(
 }
 
 /**
- * Shared Google Drive public audio streaming handler.
- * Works identically in Express (`server.ts`) and as a Vercel Node.js serverless function (`/api/gdrive-audio`).
+ * Shared Google Drive public audio & video streaming handler.
+ * Works identically in Express (`server.ts`) and as a Vercel Node.js serverless function.
  * Strictly validates Google Drive file IDs and only requests hardcoded Google Drive origins.
  */
-export async function handleGdriveAudioRequest(
+export async function handleGdriveMediaRequest(
   req: IncomingMessage,
   res: ServerResponse,
   overrideFileId?: string,
+  defaultKind: GdriveMediaKind = 'audio',
 ): Promise<void> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, { error: 'Method not allowed' });
@@ -214,10 +227,14 @@ export async function handleGdriveAudioRequest(
   }
 
   const parsedReqUrl = new URL(req.url || '/', 'http://localhost');
+  const queryKind = parsedReqUrl.searchParams.get('kind')?.trim().toLowerCase();
+  const kind: GdriveMediaKind =
+    queryKind === 'video' ? 'video' : queryKind === 'audio' ? 'audio' : defaultKind;
+
   let rawFileId = (overrideFileId ?? parsedReqUrl.searchParams.get('id') ?? '').trim();
 
   if (!rawFileId) {
-    const pathMatch = parsedReqUrl.pathname.match(/\/api\/gdrive-audio\/([^/]+)$/);
+    const pathMatch = parsedReqUrl.pathname.match(/\/api\/gdrive-(?:audio|video)\/([^/]+)$/);
     if (pathMatch?.[1]) {
       rawFileId = decodeURIComponent(pathMatch[1]).trim();
     }
@@ -236,14 +253,17 @@ export async function handleGdriveAudioRequest(
   const safeRange = rawRange && RANGE_HEADER_REGEX.test(rawRange) ? rawRange : undefined;
 
   const abortController = new AbortController();
-  const timeoutHandle = setTimeout(() => abortController.abort(), 20_000);
+  const timeoutHandle = setTimeout(() => abortController.abort(), 25_000);
   const onClose = () => abortController.abort();
   req.on('close', onClose);
 
   const buildBaseHeaders = (cookie?: string): Record<string, string> => {
     const headers: Record<string, string> = {
       'User-Agent': BROWSER_USER_AGENT,
-      Accept: 'audio/*,application/octet-stream;q=0.9,*/*;q=0.5',
+      Accept:
+        kind === 'video'
+          ? 'video/*,application/octet-stream;q=0.9,*/*;q=0.5'
+          : 'audio/*,application/octet-stream;q=0.9,*/*;q=0.5',
     };
     if (safeRange) headers.Range = safeRange;
     if (cookie) headers.Cookie = cookie;
@@ -343,10 +363,10 @@ export async function handleGdriveAudioRequest(
             const confirmedType = (confirmedResp.headers.get('content-type') || '').toLowerCase();
             if (
               (confirmedResp.ok || confirmedResp.status === 206) &&
-              !isNonAudioPayloadType(confirmedType)
+              !isNonMediaPayloadType(confirmedType)
             ) {
               clearTimeout(timeoutHandle);
-              pipeAudioResponse(req, res, confirmedResp);
+              pipeMediaResponse(req, res, confirmedResp, kind);
               return;
             }
 
@@ -358,13 +378,13 @@ export async function handleGdriveAudioRequest(
           continue;
         }
 
-        if (isNonAudioPayloadType(contentType)) {
+        if (isNonMediaPayloadType(contentType)) {
           void upstream.body?.cancel().catch(() => {});
           continue;
         }
 
         clearTimeout(timeoutHandle);
-        pipeAudioResponse(req, res, upstream);
+        pipeMediaResponse(req, res, upstream, kind);
         return;
       } catch {
         if (abortController.signal.aborted) {
@@ -380,6 +400,11 @@ export async function handleGdriveAudioRequest(
         error:
           'File Google Drive masih terkunci/privat. Ubah izin berbagi di Google Drive menjadi "Siapa saja yang memiliki link" (Pelihat).',
       });
+    } else if (kind === 'video') {
+      sendJson(res, 404, {
+        error:
+          'Video Google Drive tidak dapat diunduh. Pastikan tautan benar, berformat MP4/WebM, dan akses file diatur ke publik.',
+      });
     } else {
       sendJson(res, 404, {
         error:
@@ -392,6 +417,14 @@ export async function handleGdriveAudioRequest(
   }
 }
 
+export async function handleGdriveAudioRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  overrideFileId?: string,
+): Promise<void> {
+  await handleGdriveMediaRequest(req, res, overrideFileId, 'audio');
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  await handleGdriveAudioRequest(req, res);
+  await handleGdriveMediaRequest(req, res, undefined, 'audio');
 }
