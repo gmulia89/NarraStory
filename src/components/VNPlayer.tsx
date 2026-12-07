@@ -27,7 +27,6 @@ import type {
   VNSaveSlot,
 } from '../types/vn';
 import { VNStage, type TextSpeed, type VNStageHandle } from './VNStage';
-import { CoverVideoMedia } from './CoverVideoMedia';
 import { vnSound } from '../utils/soundFx';
 import { signInWithGoogle } from '../firebase';
 import {
@@ -766,20 +765,28 @@ export function VNPlayer({
         {gameState === 'TITLE_MENU' && (
           <div className="relative w-full flex flex-col md:block md:aspect-video md:overflow-hidden">
             <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
-              <CoverVideoMedia
-                videoUrl={project.coverVideoUrl}
-                posterImageUrl={coverBg?.imageUrl}
-                alt={project.title}
-                imageClassName="w-full h-full object-cover scale-[1.01]"
-                videoClassName="w-full h-full object-cover scale-[1.01]"
-                showMuteToggle={true}
-              />
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0A0D12]/80 via-transparent to-transparent md:from-[#0A0D12] md:via-[#0A0D12]/55 md:to-[#0A0D12]/20" />
-              <div className="pointer-events-none hidden md:block absolute inset-0 bg-gradient-to-r from-[#0A0D12]/85 via-[#0A0D12]/35 to-transparent" />
+              {coverBg?.imageUrl ? (
+                <img
+                  src={resolvePlayableImageUrl(coverBg.imageUrl)}
+                  alt={project.title}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                    if (fallback && e.currentTarget.src !== fallback) {
+                      e.currentTarget.src = fallback;
+                    }
+                  }}
+                  className="w-full h-full object-cover scale-[1.01]"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-[#1C2434] via-[#121722] to-[#0A0D12]" />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0D12]/80 via-transparent to-transparent md:from-[#0A0D12] md:via-[#0A0D12]/55 md:to-[#0A0D12]/20" />
+              <div className="hidden md:block absolute inset-0 bg-gradient-to-r from-[#0A0D12]/85 via-[#0A0D12]/35 to-transparent" />
             </div>
 
-            <div className="relative z-10 md:pointer-events-none w-full bg-[#0D1017] md:bg-transparent md:h-full p-5 sm:p-8 md:p-14 flex flex-col md:flex-row md:items-end justify-between gap-6 md:gap-8">
-              <div className="max-w-xl pointer-events-auto">
+            <div className="relative z-10 w-full bg-[#0D1017] md:bg-transparent md:h-full p-5 sm:p-8 md:p-14 flex flex-col md:flex-row md:items-end justify-between gap-6 md:gap-8">
+              <div className="max-w-xl">
                 <p className="text-xs sm:text-sm text-[#E8B86D] font-medium mb-2">
                   Visual Novel Interaktif · {project.scenes.length} babak · {project.characters.length} karakter
                 </p>
@@ -797,7 +804,7 @@ export function VNPlayer({
                 </p>
               </div>
 
-              <div className="flex flex-col items-stretch gap-2.5 md:min-w-[210px] pointer-events-auto">
+              <div className="flex flex-col items-stretch gap-2.5 md:min-w-[210px]">
                 <button
                   type="button"
                   onClick={() => startNewGame()}

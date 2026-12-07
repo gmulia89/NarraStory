@@ -100,7 +100,6 @@ export interface VNProject {
   subtitle: string;
   author: string;
   coverBackgroundId: string;
-  coverVideoUrl?: string;
   startSceneId: string;
   characters: VNCharacter[];
   backgrounds: VNBackground[];

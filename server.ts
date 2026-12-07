@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
-import { handleGdriveAudioRequest, handleGdriveMediaRequest } from './api/gdrive-audio.ts';
+import { handleGdriveAudioRequest } from './api/gdrive-audio.ts';
 
 dotenv.config();
 
@@ -66,18 +66,12 @@ async function startServer() {
     });
   });
 
-  // Safe Google Drive public audio & video streaming endpoints (supports ?id=... and /:fileId, GET & HEAD)
+  // Safe Google Drive public audio streaming endpoints (supports ?id=... and /:fileId, GET & HEAD)
   app.all('/api/gdrive-audio', (req, res) => {
     void handleGdriveAudioRequest(req, res);
   });
   app.all('/api/gdrive-audio/:fileId', (req, res) => {
     void handleGdriveAudioRequest(req, res, String(req.params.fileId ?? ''));
-  });
-  app.all('/api/gdrive-video', (req, res) => {
-    void handleGdriveMediaRequest(req, res, undefined, 'video');
-  });
-  app.all('/api/gdrive-video/:fileId', (req, res) => {
-    void handleGdriveMediaRequest(req, res, String(req.params.fileId ?? ''), 'video');
   });
 
   if (!IS_PROD) {

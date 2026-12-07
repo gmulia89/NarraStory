@@ -28,7 +28,6 @@ import {
   type PublishedSceneItem,
 } from '../services/novelCloudService';
 import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
-import { CoverVideoMedia } from './CoverVideoMedia';
 
 interface PublicGalleryProps {
   user: User | null;
@@ -313,13 +312,21 @@ export function PublicGallery({
                 className="rounded-xl bg-[#151A23] border border-white/8 hover:border-white/18 transition-colors overflow-hidden flex flex-col"
               >
                 <div className="relative aspect-video bg-[#0E1117] overflow-hidden">
-                  <CoverVideoMedia
-                    videoUrl={novel.coverVideoUrl}
-                    posterImageUrl={novel.coverImageUrl}
-                    alt={novel.title}
-                    pauseWhenOffscreen={true}
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#151A23] to-transparent" />
+                  {novel.coverImageUrl && (
+                    <img
+                      src={resolvePlayableImageUrl(novel.coverImageUrl)}
+                      alt={novel.title}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                        if (fallback && e.currentTarget.src !== fallback) {
+                          e.currentTarget.src = fallback;
+                        }
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#151A23] to-transparent" />
                 </div>
 
                 <div className="p-4 pt-2 flex-1 flex flex-col justify-between gap-4">
