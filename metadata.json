@@ -1,0 +1,6 @@
+{
+  "name": "LayarKisah",
+  "description": "Studio pembuat dan pemutar visual novel interaktif berbasis web dengan dialog bertahap, cabang pilihan cerita, karakter, dan latar kustom.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

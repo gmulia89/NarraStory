@@ -1,0 +1,433 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Owner-only studio & publishing access (email + verified claim required)
+    function isOwnerAccount() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'giri.muliawan@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string && id.size() <= 128 && (id.size() == 0 || id.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
+    function isValidVisitKey(key) {
+      return key is string && key.size() == 31 && key.matches('^v_[a-f0-9]{20}_[0-9]{8}$');
+    }
+
+    function isValidOptionalVisitKey(key) {
+      return key is string && (key.size() == 0 || isValidVisitKey(key));
+    }
+
+    function isValidReadKey(key) {
+      return key is string && key.size() == 22 && key.matches('^r_[a-f0-9]{20}$');
+    }
+
+    function isValidOptionalReadKey(key) {
+      return key is string && (key.size() == 0 || isValidReadKey(key));
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // --- Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
+    function isValidNovel(data, docId, expectedOwnerId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'authorName', 'title', 'subtitle', 'coverImageUrl',
+          'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
+          'characterCount', 'characters', 'backgrounds', 'likesCount',
+          'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'authorName', 'title', 'subtitle', 'coverImageUrl',
+          'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
+          'characterCount', 'characters', 'backgrounds', 'likesCount',
+          'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.ownerId)
+        && data.ownerId == expectedOwnerId
+        && isBoundedString(data.authorName, 1, 80)
+        && isBoundedString(data.title, 1, 120)
+        && isBoundedString(data.subtitle, 0, 300)
+        && isBoundedString(data.coverImageUrl, 0, 600)
+        && isValidOptionalId(data.coverBackgroundId)
+        && isValidId(data.startSceneId)
+        && data.status in ['published', 'unlisted']
+        && data.sceneCount is int && data.sceneCount >= 1 && data.sceneCount <= 50
+        && data.characterCount is int && data.characterCount >= 0 && data.characterCount <= 20
+        && isValidMapList(data.characters, 20)
+        && isValidMapList(data.backgrounds, 20)
+        && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 10000000
+        && data.visitCount is int && data.visitCount >= 0 && data.visitCount <= 10000000
+        && data.readCount is int && data.readCount >= 0 && data.readCount <= 10000000
+        && isValidOptionalVisitKey(data.lastVisitKey)
+        && isValidOptionalReadKey(data.lastReadKey)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScene(data, novelId, sceneId, expectedOwnerId) {
+      return data.keys().hasAll([
+          'id', 'novelId', 'ownerId', 'order', 'title', 'backgroundId',
+          'backgroundFilter', 'transition', 'lines', 'choices', 'nextSceneId',
+          'isEnding', 'endingTitle', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'novelId', 'ownerId', 'order', 'title', 'backgroundId',
+          'backgroundFilter', 'transition', 'lines', 'choices', 'nextSceneId',
+          'isEnding', 'endingTitle', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == sceneId
+        && isValidId(data.novelId)
+        && data.novelId == novelId
+        && isValidId(data.ownerId)
+        && data.ownerId == expectedOwnerId
+        && data.order is int && data.order >= 0 && data.order <= 50
+        && isBoundedString(data.title, 1, 120)
+        && isValidOptionalId(data.backgroundId)
+        && data.backgroundFilter in ['none', 'warm', 'night', 'rain', 'sepia']
+        && data.transition in ['fade', 'cut', 'flash']
+        && isValidMapList(data.lines, 100)
+        && isValidMapList(data.choices, 8)
+        && isValidOptionalId(data.nextSceneId)
+        && data.isEnding is bool
+        && isBoundedString(data.endingTitle, 0, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLike(data, novelId, userId) {
+      return data.keys().hasAll(['userId', 'novelId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'novelId', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.novelId)
+        && data.novelId == novelId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVisit(data, novelId, visitKey) {
+      return data.keys().hasAll(['visitKey', 'novelId', 'createdAt'])
+        && data.keys().hasOnly(['visitKey', 'novelId', 'createdAt'])
+        && isValidVisitKey(data.visitKey)
+        && data.visitKey == visitKey
+        && isValidId(data.novelId)
+        && data.novelId == novelId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRead(data, novelId, readKey) {
+      return data.keys().hasAll(['readKey', 'novelId', 'readSeconds', 'dialogsRead', 'createdAt'])
+        && data.keys().hasOnly(['readKey', 'novelId', 'readSeconds', 'dialogsRead', 'createdAt'])
+        && isValidReadKey(data.readKey)
+        && data.readKey == readKey
+        && isValidId(data.novelId)
+        && data.novelId == novelId
+        && data.readSeconds is int && data.readSeconds >= 15 && data.readSeconds <= 86400
+        && data.dialogsRead is int && data.dialogsRead >= 3 && data.dialogsRead <= 10000
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /novels/{novelId} ---
+    match /novels/{novelId} {
+      // Single-document read: public if published/unlisted, or owner account
+      allow get: if isValidId(novelId) && (
+        existing().status in ['published', 'unlisted'] ||
+        (isOwnerAccount() && existing().ownerId == request.auth.uid)
+      );
+
+      // Pillar 8: Secure List Queries (public gallery without login, owner sees own unlisted too)
+      allow list: if existing().status == 'published' ||
+        (isOwnerAccount() && existing().ownerId == request.auth.uid);
+
+      // Create: strictly owner account only, counters initialized to 0, strict server timestamps
+      allow create: if isOwnerAccount()
+        && isValidId(novelId)
+        && isValidNovel(incoming(), novelId, request.auth.uid)
+        && incoming().likesCount == 0
+        && incoming().visitCount == 0
+        && incoming().readCount == 0
+        && incoming().lastVisitKey == ''
+        && incoming().lastReadKey == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Pillar 4 & 5: Action-Based Update wrapped in isValidNovel()
+      allow update: if isValidId(novelId)
+        && isValidNovel(incoming(), novelId, existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1 (Tier 1 - Owner): Edit novel metadata, cast, backgrounds, or status
+          (
+            isOwnerAccount()
+            && existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'authorName', 'title', 'subtitle', 'coverImageUrl',
+              'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
+              'characterCount', 'characters', 'backgrounds', 'updatedAt',
+              'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey'
+            ])
+            && (!('visitCount' in existing()) || incoming().visitCount == existing().visitCount)
+            && (!('readCount' in existing()) || incoming().readCount == existing().readCount)
+            && (!('lastVisitKey' in existing()) || incoming().lastVisitKey == existing().lastVisitKey)
+            && (!('lastReadKey' in existing()) || incoming().lastReadKey == existing().lastReadKey)
+            && incoming().updatedAt == request.time
+          )
+          ||
+          // Action 2 (Tier 2 - Verified Reader): Atomic like increment synced with /likes/{uid}
+          (
+            isVerifiedUser()
+            && existing().status in ['published', 'unlisted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+            && incoming().likesCount == existing().likesCount + 1
+            && !exists(/databases/$(database)/documents/novels/$(novelId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/novels/$(novelId)/likes/$(request.auth.uid))
+          )
+          ||
+          // Action 3 (Tier 2 - Verified Reader): Atomic like decrement synced with /likes/{uid}
+          (
+            isVerifiedUser()
+            && existing().status in ['published', 'unlisted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+            && incoming().likesCount == existing().likesCount - 1
+            && exists(/databases/$(database)/documents/novels/$(novelId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/novels/$(novelId)/likes/$(request.auth.uid))
+          )
+          ||
+          // Action 4 (Tier 3 - Public Reader): Atomic per-IP daily visit increment
+          (
+            existing().status in ['published', 'unlisted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['visitCount', 'lastVisitKey'])
+            && isValidVisitKey(incoming().lastVisitKey)
+            && (
+              (('visitCount' in existing()) && incoming().visitCount == existing().visitCount + 1)
+              || (!('visitCount' in existing()) && incoming().visitCount == 1)
+            )
+            && !exists(/databases/$(database)/documents/novels/$(novelId)/visits/$(incoming().lastVisitKey))
+            && existsAfter(/databases/$(database)/documents/novels/$(novelId)/visits/$(incoming().lastVisitKey))
+          )
+          ||
+          // Action 5 (Tier 3 - Public Reader): Atomic per-IP qualified read increment
+          (
+            existing().status in ['published', 'unlisted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['readCount', 'lastReadKey'])
+            && isValidReadKey(incoming().lastReadKey)
+            && (
+              (('readCount' in existing()) && incoming().readCount == existing().readCount + 1)
+              || (!('readCount' in existing()) && incoming().readCount == 1)
+            )
+            && !exists(/databases/$(database)/documents/novels/$(novelId)/reads/$(incoming().lastReadKey))
+            && existsAfter(/databases/$(database)/documents/novels/$(novelId)/reads/$(incoming().lastReadKey))
+          )
+        );
+
+      // Delete: owner account only
+      allow delete: if isOwnerAccount()
+        && isValidId(novelId)
+        && existing().ownerId == request.auth.uid;
+
+      // --- Subcollection: /novels/{novelId}/scenes/{sceneId} ---
+      match /scenes/{sceneId} {
+        function parentNovel() {
+          return get(/databases/$(database)/documents/novels/$(novelId)).data;
+        }
+
+        function parentNovelExists() {
+          return exists(/databases/$(database)/documents/novels/$(novelId));
+        }
+
+        function parentNovelAfterExists() {
+          return existsAfter(/databases/$(database)/documents/novels/$(novelId));
+        }
+
+        function parentNovelAfter() {
+          return getAfter(/databases/$(database)/documents/novels/$(novelId)).data;
+        }
+
+        // Pillar 1 (Master Gate): Read derived from parent novel status or owner
+        allow get: if isValidId(novelId)
+          && isValidId(sceneId)
+          && parentNovelExists()
+          && (
+            parentNovel().status in ['published', 'unlisted'] ||
+            (isOwnerAccount() && parentNovel().ownerId == request.auth.uid)
+          );
+
+        allow list: if isValidId(novelId)
+          && parentNovelExists()
+          && (
+            parentNovel().status in ['published', 'unlisted'] ||
+            (isOwnerAccount() && parentNovel().ownerId == request.auth.uid)
+          );
+
+        // Create scene: owner account only
+        allow create: if isOwnerAccount()
+          && isValidId(novelId)
+          && isValidId(sceneId)
+          && isValidScene(incoming(), novelId, sceneId, request.auth.uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentNovelAfterExists()
+          && parentNovelAfter().ownerId == request.auth.uid;
+
+        // Update scene: owner account only
+        allow update: if isOwnerAccount()
+          && isValidId(novelId)
+          && isValidId(sceneId)
+          && isValidScene(incoming(), novelId, sceneId, existing().ownerId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().novelId == existing().novelId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'order', 'title', 'backgroundId', 'backgroundFilter', 'transition',
+            'lines', 'choices', 'nextSceneId', 'isEnding', 'endingTitle', 'updatedAt'
+          ])
+          && parentNovelExists()
+          && parentNovel().ownerId == request.auth.uid;
+
+        // Delete scene: owner account only
+        allow delete: if isOwnerAccount()
+          && isValidId(novelId)
+          && isValidId(sceneId)
+          && existing().ownerId == request.auth.uid
+          && parentNovelExists()
+          && parentNovel().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: /novels/{novelId}/likes/{userId} ---
+      match /likes/{userId} {
+        allow get: if isSignedIn()
+          && isValidId(novelId)
+          && isValidId(userId)
+          && userId == request.auth.uid;
+
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(novelId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidLike(incoming(), novelId, userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/novels/$(novelId))
+          && get(/databases/$(database)/documents/novels/$(novelId)).data.status in ['published', 'unlisted']
+          && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.likesCount
+             == get(/databases/$(database)/documents/novels/$(novelId)).data.likesCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(novelId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && existing().userId == request.auth.uid
+          && exists(/databases/$(database)/documents/novels/$(novelId))
+          && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.likesCount
+             == get(/databases/$(database)/documents/novels/$(novelId)).data.likesCount - 1;
+      }
+
+      // --- Subcollection: /novels/{novelId}/visits/{visitKey} ---
+      match /visits/{visitKey} {
+        // Single-doc lookup by exact hash key only (no listing/enumeration)
+        allow get: if isValidId(novelId) && isValidVisitKey(visitKey);
+        allow list: if false;
+
+        // Pillar 7: Atomic create synchronized with parent visitCount + 1
+        allow create: if isValidId(novelId)
+          && isValidVisitKey(visitKey)
+          && isValidVisit(incoming(), novelId, visitKey)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/novels/$(novelId))
+          && get(/databases/$(database)/documents/novels/$(novelId)).data.status in ['published', 'unlisted']
+          && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.lastVisitKey == visitKey
+          && (
+            (
+              ('visitCount' in get(/databases/$(database)/documents/novels/$(novelId)).data)
+              && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.visitCount
+                 == get(/databases/$(database)/documents/novels/$(novelId)).data.visitCount + 1
+            )
+            ||
+            (
+              !('visitCount' in get(/databases/$(database)/documents/novels/$(novelId)).data)
+              && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.visitCount == 1
+            )
+          );
+
+        allow update: if false;
+        allow delete: if isOwnerAccount() && isValidId(novelId) && isValidVisitKey(visitKey);
+      }
+
+      // --- Subcollection: /novels/{novelId}/reads/{readKey} ---
+      match /reads/{readKey} {
+        // Single-doc lookup by exact hash key only (no listing/enumeration)
+        allow get: if isValidId(novelId) && isValidReadKey(readKey);
+        allow list: if false;
+
+        // Pillar 7: Atomic create synchronized with parent readCount + 1 (enforces min 15s & 3+ dialogs)
+        allow create: if isValidId(novelId)
+          && isValidReadKey(readKey)
+          && isValidRead(incoming(), novelId, readKey)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/novels/$(novelId))
+          && get(/databases/$(database)/documents/novels/$(novelId)).data.status in ['published', 'unlisted']
+          && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.lastReadKey == readKey
+          && (
+            (
+              ('readCount' in get(/databases/$(database)/documents/novels/$(novelId)).data)
+              && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.readCount
+                 == get(/databases/$(database)/documents/novels/$(novelId)).data.readCount + 1
+            )
+            ||
+            (
+              !('readCount' in get(/databases/$(database)/documents/novels/$(novelId)).data)
+              && getAfter(/databases/$(database)/documents/novels/$(novelId)).data.readCount == 1
+            )
+          );
+
+        allow update: if false;
+        allow delete: if isOwnerAccount() && isValidId(novelId) && isValidReadKey(readKey);
+      }
+    }
+  }
+}

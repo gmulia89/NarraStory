@@ -1,0 +1,659 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  documentId,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+  type Timestamp,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import type {
+  BackgroundFilter,
+  SceneTransition,
+  VNBackground,
+  VNCharacter,
+  VNProject,
+  VNScene,
+} from '../types/vn';
+import { BUILTIN_ASSETS } from '../data/starterProject';
+
+export const OWNER_EMAIL = 'giri.muliawan@gmail.com';
+
+export const MIN_READ_SECONDS = 15;
+export const MIN_READ_DIALOGS = 3;
+
+export function isOwnerUser(user: User | null): boolean {
+  if (!user || !user.email) return false;
+  return user.emailVerified && user.email.toLowerCase() === OWNER_EMAIL;
+}
+
+export type PublishVisibility = 'published' | 'unlisted';
+
+export interface PublishedNovelSummary {
+  id: string;
+  ownerId: string;
+  authorName: string;
+  title: string;
+  subtitle: string;
+  coverImageUrl: string;
+  coverBackgroundId: string;
+  startSceneId: string;
+  status: PublishVisibility;
+  sceneCount: number;
+  characterCount: number;
+  characters: VNCharacter[];
+  backgrounds: VNBackground[];
+  likesCount: number;
+  visitCount?: number;
+  readCount?: number;
+  lastVisitKey?: string;
+  lastReadKey?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface PublishResult {
+  novelId: string;
+  shareUrl: string;
+  replacedLocalImages: number;
+}
+
+export interface VisitorKeyInfo {
+  ipHash: string;
+  dayBucket: string;
+  visitKey: string;
+  readKey: string;
+}
+
+const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+const VALID_VISIT_KEY_REGEX = /^v_[a-f0-9]{20}_[0-9]{8}$/;
+const VALID_READ_KEY_REGEX = /^r_[a-f0-9]{20}$/;
+const VALID_FILTERS: BackgroundFilter[] = ['none', 'warm', 'night', 'rain', 'sepia'];
+const VALID_TRANSITIONS: SceneTransition[] = ['fade', 'cut', 'flash'];
+
+let cachedVisitorKey: VisitorKeyInfo | null = null;
+let visitorKeyPromise: Promise<VisitorKeyInfo | null> | null = null;
+
+function sanitizeId(raw: string, fallbackPrefix: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
+  if (cleaned.length > 0 && VALID_ID_REGEX.test(cleaned)) {
+    return cleaned;
+  }
+  return `${fallbackPrefix}-${Date.now().toString(36)}`;
+}
+
+function clampString(val: string | undefined | null, maxLen: number, fallback = ''): string {
+  const s = (val ?? '').trim();
+  if (!s) return fallback.slice(0, maxLen);
+  return s.slice(0, maxLen);
+}
+
+function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; replaced: boolean } {
+  const trimmed = (url ?? '').trim();
+  if (!trimmed) return { url: fallbackUrl, replaced: false };
+  if (
+    trimmed.length <= 600 &&
+    (trimmed.startsWith('/src/assets/') || trimmed.startsWith('https://'))
+  ) {
+    return { url: trimmed, replaced: false };
+  }
+  return { url: fallbackUrl, replaced: true };
+}
+
+export function buildShareUrl(novelId: string): string {
+  if (typeof window === 'undefined') return `?novel=${encodeURIComponent(novelId)}`;
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('novel', novelId);
+  return url.toString();
+}
+
+export function getNovelIdFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get('novel')?.trim() ?? '';
+  if (!id || id.length > 128 || !VALID_ID_REGEX.test(id)) return null;
+  return id;
+}
+
+export function setNovelIdInUrl(novelId: string | null) {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (novelId) {
+    url.searchParams.set('novel', novelId);
+  } else {
+    url.searchParams.delete('novel');
+  }
+  window.history.replaceState({}, '', url.toString());
+}
+
+/**
+ * Fetches a privacy-preserving per-IP visitor key from the Express server (/api/visitor-key).
+ */
+export async function fetchVisitorKey(): Promise<VisitorKeyInfo | null> {
+  if (cachedVisitorKey) return cachedVisitorKey;
+  if (visitorKeyPromise) return visitorKeyPromise;
+
+  visitorKeyPromise = (async () => {
+    try {
+      const resp = await fetch('/api/visitor-key', { cache: 'no-store' });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as Partial<VisitorKeyInfo>;
+      if (
+        typeof data.visitKey === 'string' &&
+        typeof data.readKey === 'string' &&
+        VALID_VISIT_KEY_REGEX.test(data.visitKey) &&
+        VALID_READ_KEY_REGEX.test(data.readKey)
+      ) {
+        cachedVisitorKey = {
+          ipHash: String(data.ipHash ?? ''),
+          dayBucket: String(data.dayBucket ?? ''),
+          visitKey: data.visitKey,
+          readKey: data.readKey,
+        };
+        return cachedVisitorKey;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      visitorKeyPromise = null;
+    }
+  })();
+
+  return visitorKeyPromise;
+}
+
+/**
+ * Records a unique per-IP daily visit for a published novel via atomic batch.
+ */
+export async function recordNovelVisit(
+  novelId: string,
+): Promise<{ counted: boolean; alreadyVisited: boolean }> {
+  const keyInfo = await fetchVisitorKey();
+  if (!keyInfo) return { counted: false, alreadyVisited: false };
+
+  const visitPath = `novels/${novelId}/visits/${keyInfo.visitKey}`;
+  const visitRef = doc(db, 'novels', novelId, 'visits', keyInfo.visitKey);
+  const novelRef = doc(db, 'novels', novelId);
+
+  try {
+    const existingVisit = await getDoc(visitRef);
+    if (existingVisit.exists()) {
+      return { counted: false, alreadyVisited: true };
+    }
+
+    const batch = writeBatch(db);
+    batch.set(visitRef, {
+      visitKey: keyInfo.visitKey,
+      novelId,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(novelRef, {
+      visitCount: increment(1),
+      lastVisitKey: keyInfo.visitKey,
+    });
+    await batch.commit();
+    return { counted: true, alreadyVisited: false };
+  } catch (error) {
+    // Non-fatal analytics failure (e.g. legacy doc missing counters or concurrent duplicate IP request)
+    console.warn(`Visit counter skipped for ${visitPath}:`, error);
+    return { counted: false, alreadyVisited: false };
+  }
+}
+
+/**
+ * Checks whether the current IP has already counted as a qualified read for this novel.
+ */
+export async function hasIpReadNovel(novelId: string): Promise<boolean> {
+  const keyInfo = await fetchVisitorKey();
+  if (!keyInfo) return false;
+  try {
+    const readRef = doc(db, 'novels', novelId, 'reads', keyInfo.readKey);
+    const snap = await getDoc(readRef);
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Records a qualified per-IP read once minimum active reading time (15s) and dialogue/scene progress are reached.
+ */
+export async function recordNovelRead(
+  novelId: string,
+  readSeconds: number,
+  dialogsRead: number,
+): Promise<{ counted: boolean; alreadyRead: boolean }> {
+  const safeSeconds = Math.max(MIN_READ_SECONDS, Math.min(86400, Math.round(readSeconds)));
+  const safeDialogs = Math.max(MIN_READ_DIALOGS, Math.min(10000, Math.round(dialogsRead)));
+
+  const keyInfo = await fetchVisitorKey();
+  if (!keyInfo) return { counted: false, alreadyRead: false };
+
+  const readPath = `novels/${novelId}/reads/${keyInfo.readKey}`;
+  const readRef = doc(db, 'novels', novelId, 'reads', keyInfo.readKey);
+  const novelRef = doc(db, 'novels', novelId);
+
+  try {
+    const existingRead = await getDoc(readRef);
+    if (existingRead.exists()) {
+      return { counted: false, alreadyRead: true };
+    }
+
+    const batch = writeBatch(db);
+    batch.set(readRef, {
+      readKey: keyInfo.readKey,
+      novelId,
+      readSeconds: safeSeconds,
+      dialogsRead: safeDialogs,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(novelRef, {
+      readCount: increment(1),
+      lastReadKey: keyInfo.readKey,
+    });
+    await batch.commit();
+    return { counted: true, alreadyRead: false };
+  } catch (error) {
+    console.warn(`Read counter skipped for ${readPath}:`, error);
+    return { counted: false, alreadyRead: false };
+  }
+}
+
+/**
+ * Publishes a new visual novel or updates an existing published novel (Owner-only).
+ */
+export async function publishNovelProject(
+  project: VNProject,
+  options: {
+    authorName: string;
+    status: PublishVisibility;
+    existingNovelId?: string | null;
+  },
+): Promise<PublishResult> {
+  const user = auth.currentUser;
+  if (!isOwnerUser(user) || !user) {
+    throw new Error('Hanya pemilik Narra Story yang dapat mempublikasikan atau memperbarui novel.');
+  }
+
+  let replacedLocalImages = 0;
+
+  const limitedScenes = project.scenes.slice(0, 50);
+  if (limitedScenes.length === 0) {
+    throw new Error('Novel harus memiliki minimal 1 babak sebelum dipublikasikan.');
+  }
+
+  const sceneIdMap = new Map<string, string>();
+  limitedScenes.forEach((sc, idx) => {
+    sceneIdMap.set(sc.id, sanitizeId(sc.id, `scene-${idx + 1}`));
+  });
+
+  const sanitizedChars: VNCharacter[] = project.characters.slice(0, 20).map((ch, idx) => {
+    const imgRes = sanitizeImageUrl(ch.imageUrl, BUILTIN_ASSETS.charNadia);
+    if (imgRes.replaced) replacedLocalImages++;
+    return {
+      id: sanitizeId(ch.id, `char-${idx + 1}`),
+      name: clampString(ch.name, 60, `Karakter ${idx + 1}`),
+      role: clampString(ch.role, 160),
+      color: clampString(ch.color, 20, '#E8B86D'),
+      imageUrl: imgRes.url,
+      spriteMode: ch.spriteMode,
+    };
+  });
+
+  const sanitizedBgs: VNBackground[] = project.backgrounds.slice(0, 20).map((bg, idx) => {
+    const imgRes = sanitizeImageUrl(bg.imageUrl, BUILTIN_ASSETS.bgStationSunset);
+    if (imgRes.replaced) replacedLocalImages++;
+    return {
+      id: sanitizeId(bg.id, `bg-${idx + 1}`),
+      name: clampString(bg.name, 80, `Latar ${idx + 1}`),
+      locationNote: clampString(bg.locationNote, 140),
+      imageUrl: imgRes.url,
+      defaultFilter: VALID_FILTERS.includes(bg.defaultFilter) ? bg.defaultFilter : 'none',
+    };
+  });
+
+  const coverBg =
+    sanitizedBgs.find((b) => b.id === sanitizeId(project.coverBackgroundId, 'bg')) ??
+    sanitizedBgs[0];
+  const coverImageUrl = coverBg?.imageUrl ?? BUILTIN_ASSETS.bgStationSunset;
+
+  const novelId = options.existingNovelId
+    ? sanitizeId(options.existingNovelId, 'novel')
+    : sanitizeId(`vn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, 'vn');
+
+  const startSceneId =
+    sceneIdMap.get(project.startSceneId) ?? sceneIdMap.get(limitedScenes[0].id) ?? 'scene-1';
+
+  const novelPath = `novels/${novelId}`;
+  const novelRef = doc(db, 'novels', novelId);
+
+  try {
+    const existingSnap = options.existingNovelId ? await getDoc(novelRef) : null;
+    const existingData = existingSnap?.exists() ? existingSnap.data() : null;
+    const isUpdate = Boolean(existingData && existingData.ownerId === user.uid);
+
+    const batch = writeBatch(db);
+
+    if (isUpdate && existingData) {
+      batch.update(novelRef, {
+        authorName: clampString(options.authorName, 80, user.displayName || 'Penulis'),
+        title: clampString(project.title, 120, 'Visual Novel Tanpa Judul'),
+        subtitle: clampString(project.subtitle, 300),
+        coverImageUrl: coverImageUrl.slice(0, 600),
+        coverBackgroundId: coverBg?.id ?? '',
+        startSceneId,
+        status: options.status,
+        sceneCount: limitedScenes.length,
+        characterCount: sanitizedChars.length,
+        characters: sanitizedChars,
+        backgrounds: sanitizedBgs,
+        visitCount: typeof existingData.visitCount === 'number' ? existingData.visitCount : 0,
+        readCount: typeof existingData.readCount === 'number' ? existingData.readCount : 0,
+        lastVisitKey: typeof existingData.lastVisitKey === 'string' ? existingData.lastVisitKey : '',
+        lastReadKey: typeof existingData.lastReadKey === 'string' ? existingData.lastReadKey : '',
+        updatedAt: serverTimestamp(),
+      });
+
+      const remoteScenesSnap = await getDocs(collection(db, 'novels', novelId, 'scenes'));
+      const remoteCreatedMap = new Map<string, Timestamp>();
+      const newSceneIds = new Set(sceneIdMap.values());
+
+      remoteScenesSnap.forEach((docSnap) => {
+        if (!newSceneIds.has(docSnap.id)) {
+          batch.delete(docSnap.ref);
+        } else {
+          const data = docSnap.data();
+          if (data.createdAt) remoteCreatedMap.set(docSnap.id, data.createdAt as Timestamp);
+        }
+      });
+
+      limitedScenes.forEach((sc, idx) => {
+        const sId = sceneIdMap.get(sc.id)!;
+        const sceneRef = doc(db, 'novels', novelId, 'scenes', sId);
+        const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
+        const payload = {
+          order: idx,
+          title: clampString(sc.title, 120, `Babak ${idx + 1}`),
+          backgroundId: sanitizeId(sc.backgroundId || coverBg?.id || '', 'bg'),
+          backgroundFilter: VALID_FILTERS.includes(sc.backgroundFilter)
+            ? sc.backgroundFilter
+            : 'none',
+          transition: VALID_TRANSITIONS.includes(sc.transition) ? sc.transition : 'fade',
+          lines: sc.lines.slice(0, 100).map((ln, li) => ({
+            id: sanitizeId(ln.id, `line-${li + 1}`),
+            speakerId: ln.speakerId ? sanitizeId(ln.speakerId, 'char') : null,
+            speakerAlias: clampString(ln.speakerAlias, 60),
+            text: clampString(ln.text, 1200),
+            stageCharacters: (ln.stageCharacters ?? []).slice(0, 5).map((stc) => ({
+              characterId: sanitizeId(stc.characterId, 'char'),
+              position: stc.position,
+              expression: stc.expression,
+              flipX: Boolean(stc.flipX),
+            })),
+            effect: ln.effect || 'none',
+          })),
+          choices: sc.choices.slice(0, 8).map((ch, ci) => ({
+            id: sanitizeId(ch.id, `choice-${ci + 1}`),
+            label: clampString(ch.label, 180, `Pilihan ${ci + 1}`),
+            targetSceneId: sceneIdMap.get(ch.targetSceneId) ?? startSceneId,
+          })),
+          nextSceneId: mappedNext,
+          isEnding: Boolean(sc.isEnding),
+          endingTitle: clampString(sc.endingTitle, 120),
+          updatedAt: serverTimestamp(),
+        };
+
+        if (remoteCreatedMap.has(sId)) {
+          batch.update(sceneRef, payload);
+        } else {
+          batch.set(sceneRef, {
+            id: sId,
+            novelId,
+            ownerId: user.uid,
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
+        }
+      });
+    } else {
+      batch.set(novelRef, {
+        id: novelId,
+        ownerId: user.uid,
+        authorName: clampString(options.authorName, 80, user.displayName || 'Penulis'),
+        title: clampString(project.title, 120, 'Visual Novel Tanpa Judul'),
+        subtitle: clampString(project.subtitle, 300),
+        coverImageUrl: coverImageUrl.slice(0, 600),
+        coverBackgroundId: coverBg?.id ?? '',
+        startSceneId,
+        status: options.status,
+        sceneCount: limitedScenes.length,
+        characterCount: sanitizedChars.length,
+        characters: sanitizedChars,
+        backgrounds: sanitizedBgs,
+        likesCount: 0,
+        visitCount: 0,
+        readCount: 0,
+        lastVisitKey: '',
+        lastReadKey: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      limitedScenes.forEach((sc, idx) => {
+        const sId = sceneIdMap.get(sc.id)!;
+        const sceneRef = doc(db, 'novels', novelId, 'scenes', sId);
+        const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
+        batch.set(sceneRef, {
+          id: sId,
+          novelId,
+          ownerId: user.uid,
+          order: idx,
+          title: clampString(sc.title, 120, `Babak ${idx + 1}`),
+          backgroundId: sanitizeId(sc.backgroundId || coverBg?.id || '', 'bg'),
+          backgroundFilter: VALID_FILTERS.includes(sc.backgroundFilter)
+            ? sc.backgroundFilter
+            : 'none',
+          transition: VALID_TRANSITIONS.includes(sc.transition) ? sc.transition : 'fade',
+          lines: sc.lines.slice(0, 100).map((ln, li) => ({
+            id: sanitizeId(ln.id, `line-${li + 1}`),
+            speakerId: ln.speakerId ? sanitizeId(ln.speakerId, 'char') : null,
+            speakerAlias: clampString(ln.speakerAlias, 60),
+            text: clampString(ln.text, 1200),
+            stageCharacters: (ln.stageCharacters ?? []).slice(0, 5).map((stc) => ({
+              characterId: sanitizeId(stc.characterId, 'char'),
+              position: stc.position,
+              expression: stc.expression,
+              flipX: Boolean(stc.flipX),
+            })),
+            effect: ln.effect || 'none',
+          })),
+          choices: sc.choices.slice(0, 8).map((ch, ci) => ({
+            id: sanitizeId(ch.id, `choice-${ci + 1}`),
+            label: clampString(ch.label, 180, `Pilihan ${ci + 1}`),
+            targetSceneId: sceneIdMap.get(ch.targetSceneId) ?? startSceneId,
+          })),
+          nextSceneId: mappedNext,
+          isEnding: Boolean(sc.isEnding),
+          endingTitle: clampString(sc.endingTitle, 120),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+    }
+
+    await batch.commit();
+
+    return {
+      novelId,
+      shareUrl: buildShareUrl(novelId),
+      replacedLocalImages,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, novelPath);
+  }
+}
+
+export async function listPublicNovels(): Promise<PublishedNovelSummary[]> {
+  const path = 'novels';
+  try {
+    const q = query(
+      collection(db, path),
+      where('status', '==', 'published'),
+      orderBy('updatedAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(24),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as PublishedNovelSummary);
+  } catch (error) {
+    try {
+      const fallbackQ = query(
+        collection(db, path),
+        where('status', '==', 'published'),
+        limit(24),
+      );
+      const snap = await getDocs(fallbackQ);
+      const rows = snap.docs.map((d) => d.data() as PublishedNovelSummary);
+      return rows.sort(
+        (a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0),
+      );
+    } catch (fallbackErr) {
+      handleFirestoreError(fallbackErr ?? error, OperationType.LIST, path);
+    }
+  }
+}
+
+export async function listMyPublishedNovels(ownerUid: string): Promise<PublishedNovelSummary[]> {
+  const path = 'novels';
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', ownerUid), limit(24));
+    const snap = await getDocs(q);
+    const rows = snap.docs.map((d) => d.data() as PublishedNovelSummary);
+    return rows.sort(
+      (a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPublishedNovelFull(novelId: string): Promise<{
+  summary: PublishedNovelSummary;
+  project: VNProject;
+} | null> {
+  const novelPath = `novels/${novelId}`;
+  try {
+    const novelSnap = await getDoc(doc(db, 'novels', novelId));
+    if (!novelSnap.exists()) return null;
+    const summary = novelSnap.data() as PublishedNovelSummary;
+
+    const scenesPath = `novels/${novelId}/scenes`;
+    const scenesSnap = await getDocs(query(collection(db, scenesPath), limit(50)));
+
+    const rawScenes = scenesSnap.docs.map((d) => d.data() as VNScene & { order?: number });
+    rawScenes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+    const scenes: VNScene[] = rawScenes.map((s) => ({
+      id: s.id,
+      title: s.title,
+      backgroundId: s.backgroundId,
+      backgroundFilter: s.backgroundFilter,
+      transition: s.transition,
+      lines: Array.isArray(s.lines) ? s.lines : [],
+      choices: Array.isArray(s.choices) ? s.choices : [],
+      nextSceneId: s.nextSceneId ? s.nextSceneId : null,
+      isEnding: Boolean(s.isEnding),
+      endingTitle: s.endingTitle || undefined,
+    }));
+
+    const project: VNProject = {
+      id: summary.id,
+      title: summary.title,
+      subtitle: summary.subtitle,
+      author: summary.authorName,
+      coverBackgroundId: summary.coverBackgroundId,
+      startSceneId: summary.startSceneId,
+      characters: summary.characters ?? [],
+      backgrounds: summary.backgrounds ?? [],
+      scenes,
+      updatedAt: summary.updatedAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
+    };
+
+    return { summary, project };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, novelPath);
+  }
+}
+
+export async function deletePublishedNovel(novelId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!isOwnerUser(user)) {
+    throw new Error('Hanya pemilik Narra Story yang dapat menghapus publikasi.');
+  }
+
+  const novelPath = `novels/${novelId}`;
+  try {
+    const scenesSnap = await getDocs(collection(db, 'novels', novelId, 'scenes'));
+    const batch = writeBatch(db);
+    scenesSnap.forEach((docSnap) => {
+      batch.delete(docSnap.ref);
+    });
+    batch.delete(doc(db, 'novels', novelId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, novelPath);
+  }
+}
+
+export async function hasUserLikedNovel(novelId: string, uid: string): Promise<boolean> {
+  const path = `novels/${novelId}/likes/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'novels', novelId, 'likes', uid));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function toggleNovelLike(novelId: string, currentlyLiked: boolean): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Silakan masuk dengan Google untuk menyukai novel.');
+  }
+
+  const likePath = `novels/${novelId}/likes/${user.uid}`;
+  const novelRef = doc(db, 'novels', novelId);
+  const likeRef = doc(db, 'novels', novelId, 'likes', user.uid);
+
+  try {
+    const batch = writeBatch(db);
+    if (currentlyLiked) {
+      batch.delete(likeRef);
+      batch.update(novelRef, { likesCount: increment(-1) });
+      await batch.commit();
+      return false;
+    } else {
+      batch.set(likeRef, {
+        userId: user.uid,
+        novelId,
+        createdAt: serverTimestamp(),
+      });
+      batch.update(novelRef, { likesCount: increment(1) });
+      await batch.commit();
+      return true;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, likePath);
+  }
+}

@@ -1,0 +1,303 @@
+{
+  "entities": {
+    "PublishedNovel": {
+      "title": "PublishedNovel",
+      "description": "Metadata, cast, backgrounds, publication status, and visit/read counters of a published interactive visual novel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "coverBackgroundId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "startSceneId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "unlisted"]
+        },
+        "sceneCount": {
+          "type": "integer"
+        },
+        "characterCount": {
+          "type": "integer"
+        },
+        "characters": {
+          "type": "array",
+          "description": "Up to 20 character definitions for the novel."
+        },
+        "backgrounds": {
+          "type": "array",
+          "description": "Up to 20 background location definitions for the novel."
+        },
+        "likesCount": {
+          "type": "integer"
+        },
+        "visitCount": {
+          "type": "integer"
+        },
+        "readCount": {
+          "type": "integer"
+        },
+        "lastVisitKey": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastReadKey": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "authorName",
+        "title",
+        "subtitle",
+        "coverImageUrl",
+        "coverBackgroundId",
+        "startSceneId",
+        "status",
+        "sceneCount",
+        "characterCount",
+        "characters",
+        "backgrounds",
+        "likesCount",
+        "visitCount",
+        "readCount",
+        "lastVisitKey",
+        "lastReadKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NovelScene": {
+      "title": "NovelScene",
+      "description": "A single scene containing dialogue lines and branching choices within a published novel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "novelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "backgroundId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "backgroundFilter": {
+          "type": "string",
+          "enum": ["none", "warm", "night", "rain", "sepia"]
+        },
+        "transition": {
+          "type": "string",
+          "enum": ["fade", "cut", "flash"]
+        },
+        "lines": {
+          "type": "array",
+          "description": "Up to 100 dialogue lines for this scene."
+        },
+        "choices": {
+          "type": "array",
+          "description": "Up to 8 branching choices at the end of this scene."
+        },
+        "nextSceneId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isEnding": {
+          "type": "boolean"
+        },
+        "endingTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "novelId",
+        "ownerId",
+        "order",
+        "title",
+        "backgroundId",
+        "backgroundFilter",
+        "transition",
+        "lines",
+        "choices",
+        "nextSceneId",
+        "isEnding",
+        "endingTitle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NovelLike": {
+      "title": "NovelLike",
+      "description": "An authenticated reader appreciation record for a published visual novel.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "novelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "novelId", "createdAt"]
+    },
+    "NovelVisit": {
+      "title": "NovelVisit",
+      "description": "Privacy-preserving per-IP daily visit deduplication record.",
+      "type": "object",
+      "properties": {
+        "visitKey": {
+          "type": "string",
+          "pattern": "^v_[a-f0-9]{20}_[0-9]{8}$",
+          "maxLength": 31
+        },
+        "novelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["visitKey", "novelId", "createdAt"]
+    },
+    "NovelRead": {
+      "title": "NovelRead",
+      "description": "Privacy-preserving per-IP qualified read record requiring minimum active reading time and dialogue progression.",
+      "type": "object",
+      "properties": {
+        "readKey": {
+          "type": "string",
+          "pattern": "^r_[a-f0-9]{20}$",
+          "maxLength": 22
+        },
+        "novelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "readSeconds": {
+          "type": "integer"
+        },
+        "dialogsRead": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["readKey", "novelId", "readSeconds", "dialogsRead", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/novels/{novelId}": {
+      "schema": { "$ref": "#/entities/PublishedNovel" },
+      "description": "Published visual novels catalog, cast, backgrounds, and engagement counters."
+    },
+    "/novels/{novelId}/scenes/{sceneId}": {
+      "schema": { "$ref": "#/entities/NovelScene" },
+      "description": "Ordered scenes and branching dialogue scripts belonging to a published visual novel."
+    },
+    "/novels/{novelId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/NovelLike" },
+      "description": "Reader likes synchronized atomically with the parent novel likesCount."
+    },
+    "/novels/{novelId}/visits/{visitKey}": {
+      "schema": { "$ref": "#/entities/NovelVisit" },
+      "description": "Per-IP daily unique visit records synchronized atomically with visitCount."
+    },
+    "/novels/{novelId}/reads/{readKey}": {
+      "schema": { "$ref": "#/entities/NovelRead" },
+      "description": "Per-IP qualified read records (min 15s and 3+ dialogs/scene progress) synchronized atomically with readCount."
+    }
+  }
+}

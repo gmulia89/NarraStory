@@ -1,0 +1,1006 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Heart,
+  Play,
+  RotateCcw,
+  Save,
+  SkipBack,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type {
+  VNBacklogEntry,
+  VNChoice,
+  VNProject,
+  VNSaveSlot,
+} from '../types/vn';
+import { VNStage, type TextSpeed, type VNStageHandle } from './VNStage';
+import { vnSound } from '../utils/soundFx';
+import { signInWithGoogle } from '../firebase';
+import {
+  buildShareUrl,
+  hasIpReadNovel,
+  hasUserLikedNovel,
+  MIN_READ_DIALOGS,
+  MIN_READ_SECONDS,
+  recordNovelRead,
+  recordNovelVisit,
+  toggleNovelLike,
+  type PublishedNovelSummary,
+} from '../services/novelCloudService';
+
+type PlayerState = 'TITLE_MENU' | 'PLAYING' | 'ENDING';
+
+interface VNPlayerProps {
+  project: VNProject;
+  initialSceneId?: string;
+  startImmediately?: boolean;
+  saveSlots: (VNSaveSlot | null)[];
+  onSaveSlot: (slotIndex: number, slot: VNSaveSlot) => void;
+  onOpenEditor?: (sceneId?: string) => void;
+  publishedSummary?: PublishedNovelSummary | null;
+  currentUser?: User | null;
+  isOwner?: boolean;
+  onBackToGallery?: () => void;
+}
+
+const SPEED_LABELS: Record<TextSpeed, string> = {
+  slow: 'Lambat',
+  normal: 'Normal',
+  fast: 'Cepat',
+  instant: 'Instan',
+};
+
+const SPEED_ORDER: TextSpeed[] = ['normal', 'fast', 'instant', 'slow'];
+
+export function VNPlayer({
+  project,
+  initialSceneId,
+  startImmediately = false,
+  saveSlots,
+  onSaveSlot,
+  onOpenEditor,
+  publishedSummary = null,
+  currentUser = null,
+  isOwner = false,
+  onBackToGallery,
+}: VNPlayerProps) {
+  const startId = initialSceneId || project.startSceneId || project.scenes[0]?.id || '';
+
+  const [gameState, setGameState] = useState<PlayerState>(
+    startImmediately ? 'PLAYING' : 'TITLE_MENU',
+  );
+  const stageRef = useRef<VNStageHandle>(null);
+  const [currentSceneId, setCurrentSceneId] = useState<string>(startId);
+  const [lineIndex, setLineIndex] = useState<number>(0);
+  const [showChoices, setShowChoices] = useState<boolean>(false);
+  const [backlog, setBacklog] = useState<VNBacklogEntry[]>([]);
+  const [choicesMade, setChoicesMade] = useState<number>(0);
+
+  // Published reader interaction & IP-based counter states
+  const [liked, setLiked] = useState(false);
+  const [likesCount, setLikesCount] = useState<number>(publishedSummary?.likesCount ?? 0);
+  const [visitCount, setVisitCount] = useState<number>(publishedSummary?.visitCount ?? 0);
+  const [readCount, setReadCount] = useState<number>(publishedSummary?.readCount ?? 0);
+  const [readQualified, setReadQualified] = useState(false);
+  const [activeReadSeconds, setActiveReadSeconds] = useState(0);
+  const viewedBeatsRef = useRef<Set<string>>(new Set());
+  const visitedScenesRef = useRef<Set<string>>(new Set());
+  const readSubmittedRef = useRef(false);
+  const [likeBusy, setLikeBusy] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  // Player utility states
+  const [hideUi, setHideUi] = useState(false);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [textSpeed, setTextSpeed] = useState<TextSpeed>('normal');
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [showBacklog, setShowBacklog] = useState(false);
+  const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const currentScene = useMemo(
+    () => project.scenes.find((s) => s.id === currentSceneId) ?? project.scenes[0] ?? null,
+    [project.scenes, currentSceneId],
+  );
+
+  const currentLine = currentScene?.lines[lineIndex] ?? null;
+
+  const coverBg = useMemo(
+    () =>
+      project.backgrounds.find((b) => b.id === project.coverBackgroundId) ??
+      project.backgrounds[0] ??
+      null,
+    [project.backgrounds, project.coverBackgroundId],
+  );
+
+  const notify = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2200);
+  }, []);
+
+  useEffect(() => {
+    vnSound.setEnabled(soundEnabled);
+  }, [soundEnabled]);
+
+  const recordLineToBacklog = useCallback(
+    (sceneId: string, idx: number) => {
+      const sc = project.scenes.find((s) => s.id === sceneId);
+      const ln = sc?.lines[idx];
+      if (!sc || !ln) return;
+      const char = ln.speakerId
+        ? project.characters.find((c) => c.id === ln.speakerId)
+        : null;
+      const speakerName = ln.speakerAlias?.trim() || char?.name || null;
+      setBacklog((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.id === `${sc.id}-${ln.id}-${idx}`) return prev;
+        return [
+          ...prev.slice(-79),
+          {
+            id: `${sc.id}-${ln.id}-${idx}`,
+            sceneTitle: sc.title,
+            speakerName,
+            speakerColor: char?.color,
+            text: ln.text,
+          },
+        ];
+      });
+    },
+    [project.scenes, project.characters],
+  );
+
+  useEffect(() => {
+    if (gameState === 'PLAYING' && currentScene && currentLine) {
+      recordLineToBacklog(currentScene.id, lineIndex);
+    }
+  }, [gameState, currentScene, currentLine, lineIndex, recordLineToBacklog]);
+
+  const startNewGame = useCallback(
+    (targetSceneId?: string) => {
+      const id = targetSceneId || project.startSceneId || project.scenes[0]?.id || '';
+      setCurrentSceneId(id);
+      setLineIndex(0);
+      setShowChoices(false);
+      setBacklog([]);
+      setChoicesMade(0);
+      setHideUi(false);
+      setAutoPlay(false);
+      setGameState('PLAYING');
+      if (soundEnabled) vnSound.playChoice();
+    },
+    [project.startSceneId, project.scenes, soundEnabled],
+  );
+
+  const handleAdvance = useCallback(() => {
+    if (!currentScene) return;
+
+    // Next dialogue line within current scene
+    if (lineIndex + 1 < currentScene.lines.length) {
+      setLineIndex((prev) => prev + 1);
+      return;
+    }
+
+    // Reached last line of scene -> show choices if available
+    if (currentScene.choices.length > 0) {
+      setShowChoices(true);
+      setAutoPlay(false);
+      return;
+    }
+
+    // Or jump to linked next scene
+    if (currentScene.nextSceneId) {
+      const targetExists = project.scenes.some((s) => s.id === currentScene.nextSceneId);
+      if (targetExists) {
+        setCurrentSceneId(currentScene.nextSceneId);
+        setLineIndex(0);
+        setShowChoices(false);
+        return;
+      }
+    }
+
+    // Otherwise story reaches ending
+    setAutoPlay(false);
+    setGameState('ENDING');
+    if (soundEnabled) vnSound.playEnding();
+  }, [currentScene, lineIndex, project.scenes, soundEnabled]);
+
+  const handleStepBack = useCallback(() => {
+    if (showChoices) {
+      setShowChoices(false);
+      return;
+    }
+    if (lineIndex > 0) {
+      setLineIndex((prev) => prev - 1);
+    }
+  }, [showChoices, lineIndex]);
+
+  const handleSelectChoice = useCallback(
+    (choice: VNChoice) => {
+      const target = project.scenes.find((s) => s.id === choice.targetSceneId);
+      setChoicesMade((c) => c + 1);
+      setBacklog((prev) => [
+        ...prev,
+        {
+          id: `choice-${Date.now()}`,
+          sceneTitle: currentScene?.title ?? '',
+          speakerName: 'Pilihan Kamu',
+          speakerColor: '#DC4C3E',
+          text: choice.label,
+        },
+      ]);
+      setShowChoices(false);
+      if (target) {
+        setCurrentSceneId(target.id);
+        setLineIndex(0);
+      } else {
+        setGameState('ENDING');
+      }
+    },
+    [project.scenes, currentScene?.title],
+  );
+
+  const handleSaveToSlot = (slotIdx: number) => {
+    if (!currentScene) return;
+    const bg = project.backgrounds.find((b) => b.id === currentScene.backgroundId);
+    const slot: VNSaveSlot = {
+      slotId: slotIdx,
+      savedAt: new Date().toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      sceneId: currentScene.id,
+      sceneTitle: currentScene.title,
+      lineIndex,
+      previewText: currentLine?.text.slice(0, 90) || currentScene.title,
+      backgroundUrl: bg?.imageUrl || '',
+      backlog,
+    };
+    onSaveSlot(slotIdx, slot);
+    setSaveModalMode(null);
+    notify(`Progres tersimpan di Slot ${slotIdx + 1}`);
+  };
+
+  const handleLoadFromSlot = (slot: VNSaveSlot) => {
+    const exists = project.scenes.some((s) => s.id === slot.sceneId);
+    if (!exists) {
+      notify('Adegan pada simpanan ini sudah dihapus.');
+      return;
+    }
+    setCurrentSceneId(slot.sceneId);
+    setLineIndex(slot.lineIndex);
+    setBacklog(slot.backlog ?? []);
+    setShowChoices(false);
+    setHideUi(false);
+    setAutoPlay(false);
+    setGameState('PLAYING');
+    setSaveModalMode(null);
+    if (soundEnabled) vnSound.playChoice();
+    notify(`Memuat Slot ${slot.slotId + 1}`);
+  };
+
+  // Keyboard shortcuts during Playing mode
+  useEffect(() => {
+    if (gameState !== 'PLAYING' || showBacklog || saveModalMode) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+
+      if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault();
+        setHideUi((v) => !v);
+        return;
+      }
+      if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        setShowBacklog(true);
+        return;
+      }
+      if (hideUi) {
+        if (e.key === 'Escape' || e.key === ' ') {
+          e.preventDefault();
+          setHideUi(false);
+        }
+        return;
+      }
+      if (showChoices && currentScene) {
+        const num = Number(e.key);
+        if (num >= 1 && num <= currentScene.choices.length) {
+          e.preventDefault();
+          if (soundEnabled) vnSound.playChoice();
+          handleSelectChoice(currentScene.choices[num - 1]);
+        }
+        return;
+      }
+      if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        stageRef.current?.triggerNext();
+      } else if (e.key === 'ArrowLeft' || e.key === 'Backspace') {
+        e.preventDefault();
+        handleStepBack();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    gameState,
+    showBacklog,
+    saveModalMode,
+    hideUi,
+    showChoices,
+    currentScene,
+    soundEnabled,
+    handleAdvance,
+    handleStepBack,
+    handleSelectChoice,
+  ]);
+
+  const hasAnySave = saveSlots.some(Boolean);
+  const latestSave = useMemo(() => saveSlots.find(Boolean) ?? null, [saveSlots]);
+
+  const isLastLineNoNext =
+    currentScene &&
+    lineIndex + 1 >= currentScene.lines.length &&
+    currentScene.choices.length === 0 &&
+    !currentScene.nextSceneId;
+
+  const nextLabel =
+    currentScene && lineIndex + 1 >= currentScene.lines.length && currentScene.choices.length > 0
+      ? 'Lihat Pilihan'
+      : isLastLineNoNext
+        ? 'Selesai'
+        : 'Lanjut';
+
+  useEffect(() => {
+    setLikesCount(publishedSummary?.likesCount ?? 0);
+    setVisitCount(publishedSummary?.visitCount ?? 0);
+    setReadCount(publishedSummary?.readCount ?? 0);
+    setActiveReadSeconds(0);
+    setReadQualified(false);
+    viewedBeatsRef.current = new Set();
+    visitedScenesRef.current = new Set();
+    readSubmittedRef.current = false;
+
+    if (!publishedSummary) return;
+
+    let active = true;
+
+    // 1. Record per-IP daily visit when opening a published novel
+    recordNovelVisit(publishedSummary.id).then((res) => {
+      if (active && res.counted) {
+        setVisitCount((c) => c + 1);
+      }
+    });
+
+    // 2. Check if this IP already counted as a qualified read for this novel
+    hasIpReadNovel(publishedSummary.id).then((already) => {
+      if (active && already) {
+        readSubmittedRef.current = true;
+        setReadQualified(true);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [publishedSummary]);
+
+  // Track active reading seconds while playing and tab is visible
+  useEffect(() => {
+    if (!publishedSummary || gameState !== 'PLAYING' || readSubmittedRef.current) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setActiveReadSeconds((sec) => sec + 1);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [publishedSummary, gameState, readQualified]);
+
+  // Track viewed dialogue lines & scene progression
+  useEffect(() => {
+    if (!publishedSummary || (gameState !== 'PLAYING' && gameState !== 'ENDING')) return;
+    if (currentScene) {
+      visitedScenesRef.current.add(currentScene.id);
+      viewedBeatsRef.current.add(`${currentScene.id}:${lineIndex}`);
+    }
+  }, [publishedSummary, gameState, currentScene, lineIndex]);
+
+  // Trigger qualified read counter once min reading time (15s) & progress (3+ dialogs or 2+ scenes/ending) are met
+  useEffect(() => {
+    if (!publishedSummary || readSubmittedRef.current) return;
+    const beats = viewedBeatsRef.current.size;
+    const scenesCount = visitedScenesRef.current.size;
+    const reachedProgress =
+      beats >= MIN_READ_DIALOGS || scenesCount >= 2 || gameState === 'ENDING';
+    const reachedTime = activeReadSeconds >= MIN_READ_SECONDS;
+
+    if (reachedTime && reachedProgress) {
+      readSubmittedRef.current = true;
+      const reportedDialogs = Math.max(MIN_READ_DIALOGS, beats);
+      recordNovelRead(publishedSummary.id, activeReadSeconds, reportedDialogs).then((res) => {
+        setReadQualified(true);
+        if (res.counted) {
+          setReadCount((c) => c + 1);
+        }
+      });
+    }
+  }, [publishedSummary, activeReadSeconds, gameState, lineIndex, currentSceneId]);
+
+  useEffect(() => {
+    if (!publishedSummary || !currentUser) {
+      setLiked(false);
+      return;
+    }
+    let active = true;
+    hasUserLikedNovel(publishedSummary.id, currentUser.uid)
+      .then((res) => {
+        if (active) setLiked(res);
+      })
+      .catch(() => {
+        // Ignore like lookup error
+      });
+    return () => {
+      active = false;
+    };
+  }, [publishedSummary, currentUser]);
+
+  const handleToggleLike = async () => {
+    if (!publishedSummary || likeBusy) return;
+    setLikeBusy(true);
+    try {
+      if (!currentUser) {
+        await signInWithGoogle();
+      }
+      const nextLiked = await toggleNovelLike(publishedSummary.id, liked);
+      setLiked(nextLiked);
+      setLikesCount((c) => Math.max(0, c + (nextLiked ? 1 : -1)));
+    } catch {
+      notify('Masuk dengan Google untuk memberi suka.');
+    } finally {
+      setLikeBusy(false);
+    }
+  };
+
+  const handleCopyPublishedUrl = async () => {
+    if (!publishedSummary) return;
+    try {
+      await navigator.clipboard.writeText(buildShareUrl(publishedSummary.id));
+      setLinkCopied(true);
+      notify('Tautan novel disalin ke papan klip');
+      window.setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      // Ignore
+    }
+  };
+
+  return (
+    <div className="max-w-[1280px] mx-auto px-2.5 sm:px-6 py-3 sm:py-7">
+      {/* Published Reader Header Bar */}
+      {publishedSummary && (
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-[#151A23] border border-white/8">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-xs">
+            {onBackToGallery && (
+              <button
+                type="button"
+                onClick={onBackToGallery}
+                className="inline-flex items-center gap-1.5 font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Galeri</span>
+              </button>
+            )}
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-300 truncate">
+              Oleh <strong className="text-white">{publishedSummary.authorName}</strong>
+            </span>
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-400 font-mono tabular-nums whitespace-nowrap">
+              {visitCount} kunjungan · {readCount} dibaca
+            </span>
+            {readQualified && (
+              <>
+                <span className="text-slate-600">·</span>
+                <span className="text-[#73C29B] whitespace-nowrap">Terhitung dibaca</span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={likeBusy}
+              onClick={() => void handleToggleLike()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                liked
+                  ? 'bg-[#DC4C3E] text-white'
+                  : 'bg-white/8 text-slate-200 hover:bg-white/14'
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
+              <span className="font-mono tabular-nums">{likesCount}</span>
+              <span>{liked ? 'Disukai' : 'Suka'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyPublishedUrl()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/8 hover:bg-white/14 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+            >
+              {linkCopied ? (
+                <Check className="w-3.5 h-3.5 text-[#73C29B]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{linkCopied ? 'Tautan Tersalin' : 'Bagikan Tautan'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Cinematic 16:9 Game Frame */}
+      <div className="relative rounded-xl overflow-hidden border border-white/10 bg-[#0A0D12] shadow-2xl">
+        {/* TITLE MENU STATE: Clean unobstructed artwork on top on mobile (< md), cinematic 16:9 overlay on desktop (md+) */}
+        {gameState === 'TITLE_MENU' && (
+          <div className="relative w-full flex flex-col md:block md:aspect-video md:overflow-hidden">
+            <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
+              {coverBg?.imageUrl && (
+                <img
+                  src={coverBg.imageUrl}
+                  alt={project.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover scale-[1.01]"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0D12]/80 via-transparent to-transparent md:from-[#0A0D12] md:via-[#0A0D12]/55 md:to-[#0A0D12]/20" />
+              <div className="hidden md:block absolute inset-0 bg-gradient-to-r from-[#0A0D12]/85 via-[#0A0D12]/35 to-transparent" />
+            </div>
+
+            <div className="relative z-10 w-full bg-[#0D1017] md:bg-transparent md:h-full p-5 sm:p-8 md:p-14 flex flex-col md:flex-row md:items-end justify-between gap-6 md:gap-8">
+              <div className="max-w-xl">
+                <p className="text-xs sm:text-sm text-[#E8B86D] font-medium mb-2">
+                  Visual Novel Interaktif · {project.scenes.length} babak · {project.characters.length} karakter
+                </p>
+                <h1
+                  className="text-2xl sm:text-4xl md:text-5xl font-semibold text-white tracking-tight leading-[1.14] [text-wrap:balance]"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  {project.title}
+                </h1>
+                <p className="mt-2.5 text-sm sm:text-base text-slate-300 leading-relaxed max-w-lg">
+                  {project.subtitle}
+                </p>
+                <p className="mt-2.5 text-xs text-slate-400">
+                  Karya {project.author || 'Narra Story'} · Ketuk Lanjut atau tekan Spasi untuk membaca
+                </p>
+              </div>
+
+              <div className="flex flex-col items-stretch gap-2.5 md:min-w-[210px]">
+                <button
+                  type="button"
+                  onClick={() => startNewGame()}
+                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors whitespace-nowrap shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC4C3E]"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>Mulai Cerita</span>
+                </button>
+
+                {latestSave && (
+                  <button
+                    type="button"
+                    onClick={() => handleLoadFromSlot(latestSave)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                    <span>Lanjutkan Slot {latestSave.slotId + 1}</span>
+                  </button>
+                )}
+
+                {hasAnySave && (
+                  <button
+                    type="button"
+                    onClick={() => setSaveModalMode('load')}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-[#141923]/80 hover:bg-[#1C2331] border border-white/10 text-slate-200 text-sm font-medium transition-colors whitespace-nowrap"
+                  >
+                    <span>Daftar Simpanan</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* PLAYING STATE */}
+        {gameState === 'PLAYING' && currentScene && (
+          <div className="relative">
+            <VNStage
+              ref={stageRef}
+              scene={currentScene}
+              line={currentLine}
+              lineIndex={lineIndex}
+              totalLines={currentScene.lines.length}
+              characters={project.characters}
+              backgrounds={project.backgrounds}
+              showChoices={showChoices}
+              hideUi={hideUi}
+              textSpeed={textSpeed}
+              autoPlay={autoPlay}
+              soundEnabled={soundEnabled}
+              canGoNext={true}
+              nextButtonLabel={nextLabel}
+              onAdvance={handleAdvance}
+              onSelectChoice={handleSelectChoice}
+            />
+
+            {/* Floating unhide button when UI is hidden */}
+            {hideUi && (
+              <button
+                type="button"
+                onClick={() => setHideUi(false)}
+                className="absolute top-4 right-4 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0E1117]/85 hover:bg-[#171D28] border border-white/15 text-xs font-medium text-white transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Tampilkan Dialog</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ENDING STATE: Unobstructed scene artwork on top on mobile, centered overlay on desktop */}
+        {gameState === 'ENDING' && currentScene && (
+          <div className="relative w-full flex flex-col md:aspect-video md:overflow-hidden md:items-center md:justify-center">
+            <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
+              {coverBg?.imageUrl && (
+                <img
+                  src={
+                    project.backgrounds.find((b) => b.id === currentScene.backgroundId)?.imageUrl ||
+                    coverBg.imageUrl
+                  }
+                  alt={currentScene.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover md:brightness-[0.45]"
+                />
+              )}
+              <div className="hidden md:block absolute inset-0 bg-[#0A0D12]/65 backdrop-blur-[2px]" />
+            </div>
+
+            <div className="relative z-10 w-full md:max-w-lg bg-[#0D1017] md:bg-transparent p-6 sm:p-8 md:p-10 text-center space-y-4 sm:space-y-5 animate-vn-fade">
+              <p className="text-xs font-medium text-[#E8B86D] tracking-wide">
+                Cerita Selesai · {backlog.length} dialog dibaca · {choicesMade} pilihan diambil
+              </p>
+              <h2
+                className="text-2xl sm:text-4xl font-semibold text-white [text-wrap:balance]"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                {currentScene.endingTitle || currentScene.title}
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Terima kasih telah membaca <span className="text-white font-medium">{project.title}</span>.
+                {isOwner
+                  ? ' Kamu dapat mencoba cabang pilihan lain atau menyunting naskah ini di studio.'
+                  : ' Kamu dapat mengulangi cerita untuk menjelajahi cabang pilihan lainnya.'}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => startNewGame()}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Main Lagi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGameState('TITLE_MENU')}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                >
+                  <span>Ke Layar Judul</span>
+                </button>
+                {isOwner && onOpenEditor ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEditor(currentScene.id)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-lg bg-[#151A23] hover:bg-[#1E2532] border border-white/12 text-slate-200 text-sm font-medium transition-colors whitespace-nowrap"
+                  >
+                    <span>Edit Cerita</span>
+                  </button>
+                ) : onBackToGallery ? (
+                  <button
+                    type="button"
+                    onClick={onBackToGallery}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-lg bg-[#151A23] hover:bg-[#1E2532] border border-white/12 text-slate-200 text-sm font-medium transition-colors whitespace-nowrap"
+                  >
+                    <span>Kembali ke Galeri</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Toast Notification */}
+        {toastMsg && (
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-[#0E1117]/95 border border-white/15 text-xs font-medium text-white shadow-xl animate-vn-fade">
+            {toastMsg}
+          </div>
+        )}
+      </div>
+
+      {/* Unobtrusive Game Controls Toolbar (below stage, never obscuring artwork) */}
+      {gameState === 'PLAYING' && currentScene && (
+        <div className="mt-3 sm:mt-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg bg-[#151A23] border border-white/8">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleStepBack}
+              disabled={lineIndex === 0 && !showChoices}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-slate-200 bg-white/5 hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+            >
+              <SkipBack className="w-3.5 h-3.5" />
+              <span>Mundur</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutoPlay((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                autoPlay
+                  ? 'bg-[#DC4C3E] text-white'
+                  : 'bg-white/5 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{autoPlay ? 'Otomatis Aktif' : 'Otomatis'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowBacklog(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition-colors whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Riwayat</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSaveModalMode('save')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition-colors whitespace-nowrap"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Simpan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSaveModalMode('load')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition-colors whitespace-nowrap"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>Muat</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                const idx = SPEED_ORDER.indexOf(textSpeed);
+                setTextSpeed(SPEED_ORDER[(idx + 1) % SPEED_ORDER.length]);
+              }}
+              className="px-3 py-1.5 rounded-md text-xs font-medium text-slate-300 bg-white/5 hover:bg-white/10 transition-colors whitespace-nowrap"
+            >
+              Teks: {SPEED_LABELS[textSpeed]}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-slate-300 bg-white/5 hover:bg-white/10 transition-colors whitespace-nowrap"
+              aria-label={soundEnabled ? 'Matikan suara' : 'Aktifkan suara'}
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span>{soundEnabled ? 'Suara' : 'Senyap'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHideUi((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-slate-300 bg-white/5 hover:bg-white/10 transition-colors whitespace-nowrap"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>Sembunyikan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setGameState('TITLE_MENU')}
+              className="px-3 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-white transition-colors whitespace-nowrap"
+            >
+              Judul
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard guide footer note */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
+        <span className="hidden md:inline">
+          Pintasan: Spasi / Enter / Klik panggung untuk Lanjut · Panah Kiri untuk Mundur · L untuk Riwayat · H untuk Sembunyikan dialog
+        </span>
+        <span className="md:hidden">
+          Ketuk gambar atau tombol Lanjut · Geser kotak teks jika narasi panjang
+        </span>
+        {isOwner && onOpenEditor ? (
+          <button
+            type="button"
+            onClick={() => onOpenEditor(currentScene?.id)}
+            className="text-slate-300 hover:text-white underline underline-offset-4 transition-colors"
+          >
+            Sunting babak ini di Studio
+          </button>
+        ) : onBackToGallery ? (
+          <button
+            type="button"
+            onClick={onBackToGallery}
+            className="text-slate-300 hover:text-white underline underline-offset-4 transition-colors"
+          >
+            Kembali ke Galeri Narra Story
+          </button>
+        ) : null}
+      </div>
+
+      {/* BACKLOG MODAL */}
+      {showBacklog && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowBacklog(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[80vh] rounded-xl bg-[#151A23] border border-white/12 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-white/8">
+              <div>
+                <h3 className="text-base font-semibold text-white">Riwayat Dialog</h3>
+                <p className="text-xs text-slate-400 mt-0.5">{backlog.length} baris tercatat</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBacklog(false)}
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors"
+                aria-label="Tutup riwayat"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+              {backlog.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-8">Belum ada riwayat dialog.</p>
+              ) : (
+                backlog.map((entry) => (
+                  <div key={entry.id} className="pb-3 border-b border-white/6 last:border-b-0">
+                    <div className="flex items-center gap-2 text-xs mb-1">
+                      <span
+                        className="font-semibold"
+                        style={{ color: entry.speakerColor || '#94A3B8' }}
+                      >
+                        {entry.speakerName || 'Narasi'}
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className="text-slate-500">{entry.sceneTitle}</span>
+                    </div>
+                    <p
+                      className={`text-sm leading-relaxed ${
+                        entry.speakerName ? 'text-slate-200' : 'text-slate-300 italic'
+                      }`}
+                    >
+                      {entry.text}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SAVE / LOAD MODAL */}
+      {saveModalMode && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSaveModalMode(null)}
+        >
+          <div
+            className="w-full max-w-xl rounded-xl bg-[#151A23] border border-white/12 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-white/8">
+              <div>
+                <h3 className="text-base font-semibold text-white">
+                  {saveModalMode === 'save' ? 'Simpan Progres Cerita' : 'Muat Simpanan Cerita'}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Pilih salah satu dari 3 slot penyimpanan lokal peramban
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSaveModalMode(null)}
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors"
+                aria-label="Tutup jendela simpanan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-3">
+              {saveSlots.map((slot, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={saveModalMode === 'load' && !slot}
+                  onClick={() => {
+                    if (saveModalMode === 'save') {
+                      handleSaveToSlot(idx);
+                    } else if (slot) {
+                      handleLoadFromSlot(slot);
+                    }
+                  }}
+                  className="w-full text-left p-3.5 rounded-lg bg-[#0E1117] hover:bg-[#1A202C] disabled:opacity-45 disabled:cursor-not-allowed border border-white/10 hover:border-white/25 transition-colors flex items-center gap-4"
+                >
+                  <div className="w-24 aspect-video rounded overflow-hidden bg-[#181E29] shrink-0 border border-white/8">
+                    {slot?.backgroundUrl ? (
+                      <img
+                        src={slot.backgroundUrl}
+                        alt={slot.sceneTitle}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[11px] text-slate-500 font-mono">
+                        Kosong
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-white">Slot {idx + 1}</span>
+                      <span className="text-slate-400 font-mono tabular-nums">
+                        {slot ? slot.savedAt : 'Belum terisi'}
+                      </span>
+                    </div>
+                    {slot ? (
+                      <>
+                        <p className="text-xs text-[#E8B86D] mt-0.5 truncate">{slot.sceneTitle}</p>
+                        <p className="text-xs text-slate-400 mt-1 line-clamp-1">{slot.previewText}</p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-500 mt-1">
+                        {saveModalMode === 'save'
+                          ? 'Klik untuk menyimpan posisi cerita saat ini'
+                          : 'Belum ada data tersimpan'}
+                      </p>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
