@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Save,
   SkipBack,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -46,6 +47,11 @@ import {
   getGoogleDriveFallbackUrl,
   resolvePlayableImageUrl,
 } from '../utils/imageUrl';
+import {
+  extractYouTubeVideoId,
+  getYouTubeEmbedUrl,
+  getYouTubeThumbnailUrl,
+} from '../utils/youtube';
 
 type PlayerState = 'TITLE_MENU' | 'PLAYING' | 'ENDING';
 
@@ -118,6 +124,7 @@ export function VNPlayer({
   const [musicError, setMusicError] = useState<string | null>(null);
   const [showBacklog, setShowBacklog] = useState(false);
   const [showChaptersModal, setShowChaptersModal] = useState(false);
+  const [showCoverVideo, setShowCoverVideo] = useState(false);
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -151,6 +158,17 @@ export function VNPlayer({
       null,
     [project.backgrounds, project.coverBackgroundId],
   );
+
+  const coverYoutubeId = useMemo(
+    () => extractYouTubeVideoId(project.coverVideoUrl),
+    [project.coverVideoUrl],
+  );
+
+  useEffect(() => {
+    if (gameState !== 'TITLE_MENU') {
+      setShowCoverVideo(false);
+    }
+  }, [gameState, project.id]);
 
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -761,93 +779,179 @@ export function VNPlayer({
 
       {/* Main Cinematic 16:9 Game Frame */}
       <div className="relative rounded-xl overflow-hidden border border-white/10 bg-[#0A0D12] shadow-2xl">
-        {/* TITLE MENU STATE: Clean unobstructed artwork on top on mobile (< md), cinematic 16:9 overlay on desktop (md+) */}
+        {/* TITLE MENU STATE: Clean unobstructed artwork on top on mobile (< md), cinematic 16:9 overlay on desktop (md+), with optional viewer-controlled YouTube cover embed */}
         {gameState === 'TITLE_MENU' && (
-          <div className="relative w-full flex flex-col md:block md:aspect-video md:overflow-hidden">
-            <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
-              {coverBg?.imageUrl ? (
-                <img
-                  src={resolvePlayableImageUrl(coverBg.imageUrl)}
-                  alt={project.title}
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
-                    if (fallback && e.currentTarget.src !== fallback) {
-                      e.currentTarget.src = fallback;
-                    }
-                  }}
-                  className="w-full h-full object-cover scale-[1.01]"
+          showCoverVideo && coverYoutubeId ? (
+            <div className="w-full bg-[#0A0D12]">
+              <div className="relative w-full aspect-video bg-black">
+                <iframe
+                  src={getYouTubeEmbedUrl(coverYoutubeId, { autoplay: true })}
+                  title={`Video sampul ${project.title}`}
+                  className="w-full h-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allowFullScreen
                 />
-              ) : (
-                <div className="w-full h-full bg-gradient-to-br from-[#1C2434] via-[#121722] to-[#0A0D12]" />
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0D12]/80 via-transparent to-transparent md:from-[#0A0D12] md:via-[#0A0D12]/55 md:to-[#0A0D12]/20" />
-              <div className="hidden md:block absolute inset-0 bg-gradient-to-r from-[#0A0D12]/85 via-[#0A0D12]/35 to-transparent" />
-            </div>
-
-            <div className="relative z-10 w-full bg-[#0D1017] md:bg-transparent md:h-full p-5 sm:p-8 md:p-14 flex flex-col md:flex-row md:items-end justify-between gap-6 md:gap-8">
-              <div className="max-w-xl">
-                <p className="text-xs sm:text-sm text-[#E8B86D] font-medium mb-2">
-                  Visual Novel Interaktif · {project.scenes.length} babak · {project.characters.length} karakter
-                </p>
-                <h1
-                  className="text-2xl sm:text-4xl md:text-5xl font-semibold text-white tracking-tight leading-[1.14] [text-wrap:balance]"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  {project.title}
-                </h1>
-                <p className="mt-2.5 text-sm sm:text-base text-slate-300 leading-relaxed max-w-lg">
-                  {project.subtitle}
-                </p>
-                <p className="mt-2.5 text-xs text-slate-400">
-                  Karya {project.author || 'Narra Story'} · Ketuk Lanjut atau tekan Spasi untuk membaca
-                </p>
               </div>
-
-              <div className="flex flex-col items-stretch gap-2.5 md:min-w-[210px]">
-                <button
-                  type="button"
-                  onClick={() => startNewGame()}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors whitespace-nowrap shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC4C3E]"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Mulai Cerita</span>
-                </button>
-
-                {project.scenes.length > 0 && (
+              <div className="px-4 sm:px-6 py-3 bg-[#121720] border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white truncate">{project.title}</p>
+                  <p className="text-[11px] text-slate-400">
+                    Video sampul YouTube · Klik Mulai Cerita kapan saja untuk membaca novel
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setShowChaptersModal(true)}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                    onClick={() => setShowCoverVideo(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/15 border border-white/12 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
                   >
-                    <ListOrdered className="w-4 h-4 text-[#E8B86D]" />
-                    <span>Pilih Babak</span>
+                    <X className="w-3.5 h-3.5" />
+                    <span>Kembali ke Sampul</span>
                   </button>
-                )}
-
-                {latestSave && (
+                  {project.scenes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCoverVideo(false);
+                        setShowChaptersModal(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/15 border border-white/12 text-xs font-medium text-white transition-colors whitespace-nowrap"
+                    >
+                      <ListOrdered className="w-3.5 h-3.5 text-[#E8B86D]" />
+                      <span>Pilih Babak</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => handleLoadFromSlot(latestSave)}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      setShowCoverVideo(false);
+                      startNewGame();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-xs font-semibold transition-colors whitespace-nowrap"
                   >
-                    <FolderOpen className="w-4 h-4" />
-                    <span>Lanjutkan Slot {latestSave.slotId + 1}</span>
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Mulai Cerita</span>
                   </button>
-                )}
-
-                {hasAnySave && (
-                  <button
-                    type="button"
-                    onClick={() => setSaveModalMode('load')}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-[#141923]/80 hover:bg-[#1C2331] border border-white/10 text-slate-200 text-sm font-medium transition-colors whitespace-nowrap"
-                  >
-                    <span>Daftar Simpanan</span>
-                  </button>
-                )}
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="relative w-full flex flex-col md:block md:aspect-video md:overflow-hidden">
+              <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
+                {coverBg?.imageUrl || coverYoutubeId ? (
+                  <img
+                    src={
+                      coverBg?.imageUrl
+                        ? resolvePlayableImageUrl(coverBg.imageUrl)
+                        : getYouTubeThumbnailUrl(coverYoutubeId!)
+                    }
+                    alt={project.title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                      if (fallback && e.currentTarget.src !== fallback) {
+                        e.currentTarget.src = fallback;
+                      }
+                    }}
+                    className="w-full h-full object-cover scale-[1.01]"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-[#1C2434] via-[#121722] to-[#0A0D12]" />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0A0D12]/80 via-transparent to-transparent md:from-[#0A0D12] md:via-[#0A0D12]/55 md:to-[#0A0D12]/20" />
+                <div className="hidden md:block absolute inset-0 bg-gradient-to-r from-[#0A0D12]/85 via-[#0A0D12]/35 to-transparent" />
+
+                {coverYoutubeId && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCoverVideo(true)}
+                    className="md:hidden absolute inset-0 z-10 flex items-center justify-center bg-black/20 active:bg-black/35 transition-colors"
+                    aria-label={`Putar video sampul ${project.title}`}
+                  >
+                    <span className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0E1117]/85 border border-white/20 text-white text-xs font-semibold shadow-lg">
+                      <Video className="w-4 h-4 text-[#E8B86D]" />
+                      <span>Putar Video Sampul</span>
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="relative z-10 w-full bg-[#0D1017] md:bg-transparent md:h-full p-5 sm:p-8 md:p-14 flex flex-col md:flex-row md:items-end justify-between gap-6 md:gap-8">
+                <div className="max-w-xl">
+                  <p className="text-xs sm:text-sm text-[#E8B86D] font-medium mb-2">
+                    Visual Novel Interaktif · {project.scenes.length} babak · {project.characters.length} karakter
+                  </p>
+                  <h1
+                    className="text-2xl sm:text-4xl md:text-5xl font-semibold text-white tracking-tight leading-[1.14] [text-wrap:balance]"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    {project.title}
+                  </h1>
+                  <p className="mt-2.5 text-sm sm:text-base text-slate-300 leading-relaxed max-w-lg">
+                    {project.subtitle}
+                  </p>
+                  <p className="mt-2.5 text-xs text-slate-400">
+                    Karya {project.author || 'Narra Story'} · Ketuk Lanjut atau tekan Spasi untuk membaca
+                  </p>
+                </div>
+
+                <div className="flex flex-col items-stretch gap-2.5 md:min-w-[210px]">
+                  <button
+                    type="button"
+                    onClick={() => startNewGame()}
+                    className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors whitespace-nowrap shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC4C3E]"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Mulai Cerita</span>
+                  </button>
+
+                  {coverYoutubeId && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCoverVideo(true)}
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                    >
+                      <Video className="w-4 h-4 text-[#E8B86D]" />
+                      <span>Putar Video Sampul</span>
+                    </button>
+                  )}
+
+                  {project.scenes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowChaptersModal(true)}
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                    >
+                      <ListOrdered className="w-4 h-4 text-[#E8B86D]" />
+                      <span>Pilih Babak</span>
+                    </button>
+                  )}
+
+                  {latestSave && (
+                    <button
+                      type="button"
+                      onClick={() => handleLoadFromSlot(latestSave)}
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                    >
+                      <FolderOpen className="w-4 h-4" />
+                      <span>Lanjutkan Slot {latestSave.slotId + 1}</span>
+                    </button>
+                  )}
+
+                  {hasAnySave && (
+                    <button
+                      type="button"
+                      onClick={() => setSaveModalMode('load')}
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-[#141923]/80 hover:bg-[#1C2331] border border-white/10 text-slate-200 text-sm font-medium transition-colors whitespace-nowrap"
+                    >
+                      <span>Daftar Simpanan</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
         )}
 
         {/* PLAYING STATE */}

@@ -21,6 +21,7 @@ import {
   publishNovelProject,
   type PublishVisibility,
 } from '../services/novelCloudService';
+import { extractYouTubeVideoId } from '../utils/youtube';
 
 interface PublishModalProps {
   project: VNProject;
@@ -169,6 +170,7 @@ export function PublishModal({
             <p className="text-xs text-slate-500 mt-2 font-mono tabular-nums">
               {project.scenes.length} babak · {project.characters.length} karakter ·{' '}
               {project.backgrounds.length} latar
+              {extractYouTubeVideoId(project.coverVideoUrl) ? ' · Video YouTube' : ''}
             </p>
           </div>
 

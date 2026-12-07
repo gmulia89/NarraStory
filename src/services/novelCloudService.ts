@@ -27,6 +27,7 @@ import {
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
 import { normalizeAudioUrl, normalizeImageUrl } from '../utils/imageUrl';
+import { extractYouTubeVideoId, getYouTubeCanonicalUrl } from '../utils/youtube';
 
 export const OWNER_EMAIL = 'giri.muliawan@gmail.com';
 
@@ -47,6 +48,7 @@ export interface PublishedNovelSummary {
   title: string;
   subtitle: string;
   coverImageUrl: string;
+  coverVideoUrl?: string;
   coverBackgroundId: string;
   startSceneId: string;
   status: PublishVisibility;
@@ -131,6 +133,12 @@ function sanitizeAudioUrl(url: string | undefined | null): string {
     return normalized;
   }
   return '';
+}
+
+function sanitizeYouTubeCoverUrl(url: string | undefined | null): string {
+  const videoId = extractYouTubeVideoId(url);
+  if (!videoId) return '';
+  return getYouTubeCanonicalUrl(videoId).slice(0, 600);
 }
 
 export function buildShareUrl(novelId: string): string {
@@ -371,6 +379,7 @@ export async function publishNovelProject(
       ? sanitizedBgs.find((b) => b.id === sanitizeId(project.coverBackgroundId, 'bg'))
       : undefined) ?? sanitizedBgs[0];
   const coverImageUrl = coverBg?.imageUrl ?? '';
+  const coverVideoUrl = sanitizeYouTubeCoverUrl(project.coverVideoUrl);
 
   const novelId = options.existingNovelId
     ? sanitizeId(options.existingNovelId, 'novel')
@@ -395,6 +404,7 @@ export async function publishNovelProject(
         title: clampString(project.title, 120, 'Visual Novel Tanpa Judul'),
         subtitle: clampString(project.subtitle, 300),
         coverImageUrl: coverImageUrl.slice(0, 600),
+        coverVideoUrl,
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
         status: options.status,
@@ -480,6 +490,7 @@ export async function publishNovelProject(
         title: clampString(project.title, 120, 'Visual Novel Tanpa Judul'),
         subtitle: clampString(project.subtitle, 300),
         coverImageUrl: coverImageUrl.slice(0, 600),
+        coverVideoUrl,
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
         status: options.status,
@@ -657,6 +668,7 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
       subtitle: summary.subtitle,
       author: summary.authorName,
       coverBackgroundId: summary.coverBackgroundId,
+      coverVideoUrl: sanitizeYouTubeCoverUrl(summary.coverVideoUrl) || undefined,
       startSceneId: summary.startSceneId,
       characters: summary.characters ?? [],
       backgrounds: summary.backgrounds ?? [],
