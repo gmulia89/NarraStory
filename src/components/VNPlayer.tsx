@@ -41,6 +41,7 @@ import {
   type PublishedNovelSummary,
 } from '../services/novelCloudService';
 import {
+  diagnoseAudioFailure,
   getAudioPlaybackCandidates,
   getGoogleDriveFallbackUrl,
   resolvePlayableImageUrl,
@@ -121,6 +122,7 @@ export function VNPlayer({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const bgmSessionRef = useRef<number>(0);
   const bgmTrackKeyRef = useRef<string>('');
   const bgmCandidatesRef = useRef<string[]>([]);
   const bgmCandidateIdxRef = useRef<number>(0);
@@ -162,16 +164,23 @@ export function VNPlayer({
   const activeSceneMusicUrl = (currentScene?.musicUrl ?? '').trim();
   const hasSceneMusic = activeSceneMusicUrl.length > 0;
 
+  const disposeBgmAudio = useCallback(() => {
+    bgmSessionRef.current += 1;
+    const prev = bgmAudioRef.current;
+    bgmAudioRef.current = null;
+    if (prev) {
+      prev.pause();
+      prev.removeAttribute('src');
+      prev.load();
+    }
+  }, []);
+
   // Cleanup BGM audio on unmount
   useEffect(() => {
     return () => {
-      if (bgmAudioRef.current) {
-        bgmAudioRef.current.pause();
-        bgmAudioRef.current.src = '';
-        bgmAudioRef.current = null;
-      }
+      disposeBgmAudio();
     };
-  }, []);
+  }, [disposeBgmAudio]);
 
   // Synchronize per-scene background music with gameState, active scene, and user Pause/Play preference
   useEffect(() => {
@@ -180,6 +189,7 @@ export function VNPlayer({
         bgmAudioRef.current.pause();
       }
       if (!activeSceneMusicUrl) {
+        disposeBgmAudio();
         bgmTrackKeyRef.current = '';
         setMusicError(null);
       }
@@ -193,20 +203,30 @@ export function VNPlayer({
       return;
     }
 
-    if (!bgmAudioRef.current) {
+    if (bgmTrackKeyRef.current !== activeSceneMusicUrl || !bgmAudioRef.current) {
+      disposeBgmAudio();
+      const sessionId = ++bgmSessionRef.current;
+      bgmTrackKeyRef.current = activeSceneMusicUrl;
+      bgmCandidatesRef.current = candidates;
+      bgmCandidateIdxRef.current = 0;
+      setMusicError(null);
+
       const audio = new Audio();
       audio.loop = true;
       audio.volume = 0.45;
       audio.preload = 'auto';
 
-      audio.addEventListener('play', () => {
+      audio.addEventListener('playing', () => {
+        if (bgmSessionRef.current !== sessionId) return;
         setMusicPlaying(true);
         setMusicError(null);
       });
       audio.addEventListener('pause', () => {
+        if (bgmSessionRef.current !== sessionId) return;
         setMusicPlaying(false);
       });
       audio.addEventListener('error', () => {
+        if (bgmSessionRef.current !== sessionId) return;
         const nextIdx = bgmCandidateIdxRef.current + 1;
         if (nextIdx < bgmCandidatesRef.current.length) {
           bgmCandidateIdxRef.current = nextIdx;
@@ -214,28 +234,25 @@ export function VNPlayer({
           audio.load();
           if (!musicPausedByUserRef.current && gameStateRef.current === 'PLAYING') {
             void audio.play().catch(() => {
-              setMusicPlaying(false);
+              // Wait for candidate resolution or next interaction
             });
           }
         } else {
           setMusicPlaying(false);
-          setMusicError('Musik tidak dapat dimuat (pastikan file Google Drive publik).');
+          void diagnoseAudioFailure(activeSceneMusicUrl).then((msg) => {
+            if (bgmSessionRef.current === sessionId) {
+              setMusicError(msg);
+            }
+          });
         }
       });
 
+      audio.src = candidates[0];
+      audio.load();
       bgmAudioRef.current = audio;
     }
 
     const audio = bgmAudioRef.current;
-
-    if (bgmTrackKeyRef.current !== activeSceneMusicUrl) {
-      bgmTrackKeyRef.current = activeSceneMusicUrl;
-      bgmCandidatesRef.current = candidates;
-      bgmCandidateIdxRef.current = 0;
-      setMusicError(null);
-      audio.src = candidates[0];
-      audio.load();
-    }
 
     if (musicPausedByUser) {
       audio.pause();
@@ -246,7 +263,7 @@ export function VNPlayer({
         setMusicPlaying(false);
       });
     }
-  }, [gameState, activeSceneMusicUrl, musicPausedByUser]);
+  }, [gameState, activeSceneMusicUrl, musicPausedByUser, disposeBgmAudio]);
 
   // If autoplay was initially blocked before first click, start BGM smoothly on user interaction
   const ensureMusicStartedIfAllowed = useCallback(() => {
@@ -274,13 +291,15 @@ export function VNPlayer({
       setMusicError(null);
       const audio = bgmAudioRef.current;
       if (audio) {
-        if (!audio.src && bgmCandidatesRef.current.length > 0) {
+        if ((!audio.src || audio.error) && bgmCandidatesRef.current.length > 0) {
           bgmCandidateIdxRef.current = 0;
           audio.src = bgmCandidatesRef.current[0];
           audio.load();
         }
         void audio.play().catch(() => {
-          notify('Musik tidak dapat diputar. Periksa akses publik file Google Drive.');
+          void diagnoseAudioFailure(activeSceneMusicUrl).then((msg) => {
+            notify(msg);
+          });
         });
       }
     }

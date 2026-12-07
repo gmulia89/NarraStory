@@ -124,7 +124,10 @@ function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; repl
 function sanitizeAudioUrl(url: string | undefined | null): string {
   const normalized = normalizeAudioUrl(url ?? '').url;
   if (!normalized) return '';
-  if (normalized.length <= 600 && normalized.startsWith('https://')) {
+  if (
+    normalized.length <= 600 &&
+    (normalized.startsWith('https://') || normalized.startsWith('/assets/'))
+  ) {
     return normalized;
   }
   return '';

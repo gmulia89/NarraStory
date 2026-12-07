@@ -1,11 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
+import { handleGdriveAudioRequest } from './api/gdrive-audio.ts';
 
 dotenv.config();
 
@@ -67,85 +66,12 @@ async function startServer() {
     });
   });
 
-  // Safe Google Drive public audio streaming endpoint (strict file ID allowlist, no arbitrary URLs)
-  const GDRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{15,80}$/;
-  app.get('/api/gdrive-audio/:fileId', async (req, res) => {
-    const fileId = String(req.params.fileId ?? '').trim();
-    if (!GDRIVE_ID_REGEX.test(fileId)) {
-      res.status(400).json({ error: 'Invalid Google Drive file ID' });
-      return;
-    }
-
-    const upstreamUrls = [
-      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`,
-      `https://docs.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`,
-    ];
-
-    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-    const abortController = new AbortController();
-    req.on('close', () => abortController.abort());
-
-    for (const targetUrl of upstreamUrls) {
-      try {
-        const headers: Record<string, string> = {
-          'User-Agent': 'Mozilla/5.0 (compatible; NarraStoryAudio/1.0)',
-        };
-        if (rangeHeader) {
-          headers.Range = rangeHeader;
-        }
-
-        const upstream = await fetch(targetUrl, {
-          headers,
-          redirect: 'follow',
-          signal: abortController.signal,
-        });
-
-        if (!upstream.ok && upstream.status !== 206) {
-          continue;
-        }
-
-        const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-        // Reject HTML login/warning pages returned for private or non-public Drive files
-        if (contentType.includes('text/html')) {
-          continue;
-        }
-
-        const resolvedContentType =
-          contentType.startsWith('audio/') || contentType.startsWith('video/')
-            ? contentType
-            : 'audio/mpeg';
-
-        res.status(upstream.status);
-        res.setHeader('Content-Type', resolvedContentType);
-        res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
-        res.setHeader('Cache-Control', 'public, max-age=3600');
-
-        const contentLength = upstream.headers.get('content-length');
-        if (contentLength) res.setHeader('Content-Length', contentLength);
-        const contentRange = upstream.headers.get('content-range');
-        if (contentRange) res.setHeader('Content-Range', contentRange);
-
-        if (upstream.body) {
-          const nodeStream = Readable.fromWeb(
-            upstream.body as unknown as NodeWebReadableStream<Uint8Array>,
-          );
-          nodeStream.on('error', () => {
-            if (!res.headersSent) res.status(502).end();
-            else res.end();
-          });
-          nodeStream.pipe(res);
-          return;
-        }
-      } catch {
-        if (abortController.signal.aborted) return;
-      }
-    }
-
-    if (!res.headersSent) {
-      res.status(404).json({
-        error: 'Audio Google Drive tidak dapat diakses. Pastikan akses file diatur ke publik.',
-      });
-    }
+  // Safe Google Drive public audio streaming endpoints (supports both ?id=... and /:fileId, GET & HEAD)
+  app.all('/api/gdrive-audio', (req, res) => {
+    void handleGdriveAudioRequest(req, res);
+  });
+  app.all('/api/gdrive-audio/:fileId', (req, res) => {
+    void handleGdriveAudioRequest(req, res, String(req.params.fileId ?? ''));
   });
 
   if (!IS_PROD) {
