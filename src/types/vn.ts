@@ -91,6 +91,7 @@ export interface VNScene {
   nextSceneId: string | null; // Used when choices is empty
   isEnding?: boolean;
   endingTitle?: string;
+  musicUrl?: string;
 }
 
 export interface VNProject {

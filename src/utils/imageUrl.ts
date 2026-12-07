@@ -119,3 +119,73 @@ export function getGoogleDriveFallbackUrl(rawUrl: string | undefined | null): st
   if (rawUrl.includes('drive.google.com/thumbnail')) return null;
   return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`;
 }
+
+export interface NormalizedAudioUrlResult {
+  url: string;
+  convertedFromGDrive: boolean;
+  isGoogleDrive: boolean;
+  gdriveFileId: string | null;
+}
+
+/**
+ * Automatically converts Google Drive share links into a canonical direct audio URL
+ * (`https://docs.google.com/uc?export=download&id={ID}`).
+ */
+export function normalizeAudioUrl(rawUrl: string): NormalizedAudioUrlResult {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) {
+    return {
+      url: '',
+      convertedFromGDrive: false,
+      isGoogleDrive: false,
+      gdriveFileId: null,
+    };
+  }
+
+  const fileId = extractGoogleDriveFileId(trimmed);
+  if (!fileId) {
+    return {
+      url: trimmed,
+      convertedFromGDrive: false,
+      isGoogleDrive: false,
+      gdriveFileId: null,
+    };
+  }
+
+  const canonicalUrl = `https://docs.google.com/uc?export=download&id=${fileId}`;
+  const alreadyCanonical = trimmed === canonicalUrl;
+
+  return {
+    url: canonicalUrl,
+    convertedFromGDrive: !alreadyCanonical,
+    isGoogleDrive: true,
+    gdriveFileId: fileId,
+  };
+}
+
+/**
+ * Builds an ordered list of playable audio URLs.
+ * For Google Drive files, tries the same-origin `/api/gdrive-audio/:id` stream proxy first
+ * (which supports Range requests and bypasses browser CORB/403 blocks), then falls back
+ * through direct Google Drive audio endpoints for static deployments.
+ */
+export function getAudioPlaybackCandidates(rawUrl: string | undefined | null): string[] {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return [];
+
+  const fileId = extractGoogleDriveFileId(trimmed);
+  if (fileId) {
+    return [
+      `/api/gdrive-audio/${encodeURIComponent(fileId)}`,
+      `https://docs.google.com/uc?export=open&id=${fileId}`,
+      `https://docs.google.com/uc?export=download&id=${fileId}`,
+      `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`,
+    ];
+  }
+
+  if (trimmed.startsWith('https://') || trimmed.startsWith('/')) {
+    return [trimmed];
+  }
+
+  return [];
+}

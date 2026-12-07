@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -9,6 +9,8 @@ import {
   FlipHorizontal2,
   GitBranch,
   Globe,
+  Music,
+  Pause,
   Play,
   Plus,
   RotateCcw,
@@ -33,6 +35,7 @@ import {
 } from '../types/vn';
 import { VNStage } from './VNStage';
 import { createId, exportProjectJson } from '../utils/storage';
+import { getAudioPlaybackCandidates, normalizeAudioUrl } from '../utils/imageUrl';
 
 interface ScriptStudioProps {
   project: VNProject;
@@ -100,7 +103,94 @@ export function ScriptStudio({
   const [newProjectSubtitle, setNewProjectSubtitle] = useState<string>('');
   const [newProjectMode, setNewProjectMode] = useState<'blank' | 'starter'>('blank');
   const [importError, setImportError] = useState<string | null>(null);
+  const [musicGdriveNotice, setMusicGdriveNotice] = useState<string | null>(null);
+  const [previewMusicPlaying, setPreviewMusicPlaying] = useState<boolean>(false);
+  const [previewMusicError, setPreviewMusicError] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewCandidatesRef = useRef<string[]>([]);
+  const previewCandidateIdxRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const stopPreviewMusic = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.src = '';
+    }
+    setPreviewMusicPlaying(false);
+    setPreviewMusicError(null);
+  };
+
+  useEffect(() => {
+    stopPreviewMusic();
+    setMusicGdriveNotice(null);
+  }, [activeScene?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.src = '';
+      }
+    };
+  }, []);
+
+  const handleTogglePreviewMusic = () => {
+    const rawUrl = activeScene?.musicUrl?.trim() ?? '';
+    if (!rawUrl) return;
+
+    if (previewMusicPlaying && previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      setPreviewMusicPlaying(false);
+      return;
+    }
+
+    const candidates = getAudioPlaybackCandidates(rawUrl);
+    if (candidates.length === 0) {
+      setPreviewMusicError('Tautan audio tidak valid. Gunakan URL https:// atau Google Drive.');
+      return;
+    }
+
+    setPreviewMusicError(null);
+    previewCandidatesRef.current = candidates;
+    previewCandidateIdxRef.current = 0;
+
+    if (!previewAudioRef.current) {
+      const audio = new Audio();
+      audio.loop = true;
+      audio.volume = 0.45;
+      audio.addEventListener('play', () => {
+        setPreviewMusicPlaying(true);
+        setPreviewMusicError(null);
+      });
+      audio.addEventListener('pause', () => {
+        setPreviewMusicPlaying(false);
+      });
+      audio.addEventListener('error', () => {
+        const nextIdx = previewCandidateIdxRef.current + 1;
+        if (nextIdx < previewCandidatesRef.current.length) {
+          previewCandidateIdxRef.current = nextIdx;
+          audio.src = previewCandidatesRef.current[nextIdx];
+          audio.load();
+          void audio.play().catch(() => {
+            setPreviewMusicPlaying(false);
+          });
+        } else {
+          setPreviewMusicPlaying(false);
+          setPreviewMusicError(
+            'Audio gagal diputar. Pastikan file di Google Drive diatur ke "Siapa saja yang memiliki link" (format MP3/OGG/WAV).',
+          );
+        }
+      });
+      previewAudioRef.current = audio;
+    }
+
+    const audio = previewAudioRef.current;
+    audio.src = candidates[0];
+    audio.load();
+    void audio.play().catch(() => {
+      setPreviewMusicPlaying(false);
+    });
+  };
 
   const handleOpenNewProjectModal = () => {
     setNewProjectTitle('');
@@ -487,6 +577,7 @@ export function ScriptStudio({
                       <div className="text-[11px] text-slate-400 mt-0.5 truncate">
                         {scene.lines.length} dialog
                         {scene.choices.length > 0 ? ` · ${scene.choices.length} cabang` : ''}
+                        {scene.musicUrl ? ' · Musik' : ''}
                         {scene.isEnding ? ' · Akhir' : ''}
                         {isStart ? ' · Awal' : ''}
                       </div>
@@ -1007,6 +1098,81 @@ export function ScriptStudio({
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* Scene Background Music (BGM) */}
+            <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                  <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
+                  <span>Musik Latar Babak</span>
+                </label>
+                {activeScene.musicUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopPreviewMusic();
+                      setMusicGdriveNotice(null);
+                      updateActiveScene((scene) => ({ ...scene, musicUrl: '' }));
+                    }}
+                    className="text-[11px] text-slate-400 hover:text-red-400 transition-colors"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="url"
+                value={activeScene.musicUrl ?? ''}
+                onChange={(e) => {
+                  stopPreviewMusic();
+                  const normalized = normalizeAudioUrl(e.target.value);
+                  if (normalized.convertedFromGDrive) {
+                    setMusicGdriveNotice(
+                      'Link Google Drive otomatis dikonversi ke target file audio. Pastikan izin akses: Siapa saja yang memiliki link.',
+                    );
+                  } else if (!normalized.isGoogleDrive) {
+                    setMusicGdriveNotice(null);
+                  }
+                  updateActiveScene((scene) => ({ ...scene, musicUrl: normalized.url }));
+                }}
+                placeholder="Tempel link Google Drive MP3 atau URL https://..."
+                className="w-full rounded-md bg-[#151A23] border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+              />
+
+              {musicGdriveNotice ? (
+                <p className="text-[11px] text-[#73C29B] leading-snug">{musicGdriveNotice}</p>
+              ) : (
+                <p className="text-[10.5px] text-slate-500 leading-snug">
+                  Tempel langsung link bagikan Google Drive (MP3/OGG/WAV)—otomatis dikonversi &amp; diputar berulang pada babak ini.
+                </p>
+              )}
+
+              {activeScene.musicUrl && (
+                <div className="pt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleTogglePreviewMusic}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      previewMusicPlaying
+                        ? 'bg-[#DC4C3E] text-white'
+                        : 'bg-white/10 hover:bg-white/16 text-slate-200'
+                    }`}
+                  >
+                    {previewMusicPlaying ? (
+                      <Pause className="w-3.5 h-3.5" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                    )}
+                    <span>{previewMusicPlaying ? 'Jeda Pratinjau' : 'Tes Putar Musik'}</span>
+                  </button>
+                </div>
+              )}
+
+              {previewMusicError && (
+                <p className="text-[11px] text-red-400 leading-snug">{previewMusicError}</p>
+              )}
             </div>
 
             {/* Start / Ending toggles */}

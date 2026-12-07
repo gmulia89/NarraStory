@@ -26,7 +26,7 @@ import {
   type VNScene,
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
-import { normalizeImageUrl } from '../utils/imageUrl';
+import { normalizeAudioUrl, normalizeImageUrl } from '../utils/imageUrl';
 
 export const OWNER_EMAIL = 'giri.muliawan@gmail.com';
 
@@ -119,6 +119,15 @@ function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; repl
     return { url: normalized, replaced: false };
   }
   return { url: fallbackUrl, replaced: true };
+}
+
+function sanitizeAudioUrl(url: string | undefined | null): string {
+  const normalized = normalizeAudioUrl(url ?? '').url;
+  if (!normalized) return '';
+  if (normalized.length <= 600 && normalized.startsWith('https://')) {
+    return normalized;
+  }
+  return '';
 }
 
 export function buildShareUrl(novelId: string): string {
@@ -444,6 +453,7 @@ export async function publishNovelProject(
           nextSceneId: mappedNext,
           isEnding: Boolean(sc.isEnding),
           endingTitle: clampString(sc.endingTitle, 120),
+          musicUrl: sanitizeAudioUrl(sc.musicUrl),
           updatedAt: serverTimestamp(),
         };
 
@@ -520,6 +530,7 @@ export async function publishNovelProject(
           nextSceneId: mappedNext,
           isEnding: Boolean(sc.isEnding),
           endingTitle: clampString(sc.endingTitle, 120),
+          musicUrl: sanitizeAudioUrl(sc.musicUrl),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -634,6 +645,7 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
       nextSceneId: s.nextSceneId ? s.nextSceneId : null,
       isEnding: Boolean(s.isEnding),
       endingTitle: s.endingTitle || undefined,
+      musicUrl: s.musicUrl || undefined,
     }));
 
     const project: VNProject = {

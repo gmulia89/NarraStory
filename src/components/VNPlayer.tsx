@@ -10,6 +10,8 @@ import {
   FolderOpen,
   Heart,
   ListOrdered,
+  Music,
+  Pause,
   Play,
   RotateCcw,
   Save,
@@ -38,7 +40,11 @@ import {
   toggleNovelLike,
   type PublishedNovelSummary,
 } from '../services/novelCloudService';
-import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
+import {
+  getAudioPlaybackCandidates,
+  getGoogleDriveFallbackUrl,
+  resolvePlayableImageUrl,
+} from '../utils/imageUrl';
 
 type PlayerState = 'TITLE_MENU' | 'PLAYING' | 'ENDING';
 
@@ -106,10 +112,28 @@ export function VNPlayer({
   const [autoPlay, setAutoPlay] = useState(false);
   const [textSpeed, setTextSpeed] = useState<TextSpeed>('normal');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [musicPausedByUser, setMusicPausedByUser] = useState(false);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicError, setMusicError] = useState<string | null>(null);
   const [showBacklog, setShowBacklog] = useState(false);
   const [showChaptersModal, setShowChaptersModal] = useState(false);
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const bgmTrackKeyRef = useRef<string>('');
+  const bgmCandidatesRef = useRef<string[]>([]);
+  const bgmCandidateIdxRef = useRef<number>(0);
+  const musicPausedByUserRef = useRef<boolean>(false);
+  const gameStateRef = useRef<PlayerState>(gameState);
+
+  useEffect(() => {
+    musicPausedByUserRef.current = musicPausedByUser;
+  }, [musicPausedByUser]);
+
+  useEffect(() => {
+    gameStateRef.current = gameState;
+  }, [gameState]);
 
   const currentScene = useMemo(
     () => project.scenes.find((s) => s.id === currentSceneId) ?? project.scenes[0] ?? null,
@@ -134,6 +158,133 @@ export function VNPlayer({
   useEffect(() => {
     vnSound.setEnabled(soundEnabled);
   }, [soundEnabled]);
+
+  const activeSceneMusicUrl = (currentScene?.musicUrl ?? '').trim();
+  const hasSceneMusic = activeSceneMusicUrl.length > 0;
+
+  // Cleanup BGM audio on unmount
+  useEffect(() => {
+    return () => {
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+        bgmAudioRef.current.src = '';
+        bgmAudioRef.current = null;
+      }
+    };
+  }, []);
+
+  // Synchronize per-scene background music with gameState, active scene, and user Pause/Play preference
+  useEffect(() => {
+    if (gameState !== 'PLAYING' || !activeSceneMusicUrl) {
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+      }
+      if (!activeSceneMusicUrl) {
+        bgmTrackKeyRef.current = '';
+        setMusicError(null);
+      }
+      setMusicPlaying(false);
+      return;
+    }
+
+    const candidates = getAudioPlaybackCandidates(activeSceneMusicUrl);
+    if (candidates.length === 0) {
+      setMusicPlaying(false);
+      return;
+    }
+
+    if (!bgmAudioRef.current) {
+      const audio = new Audio();
+      audio.loop = true;
+      audio.volume = 0.45;
+      audio.preload = 'auto';
+
+      audio.addEventListener('play', () => {
+        setMusicPlaying(true);
+        setMusicError(null);
+      });
+      audio.addEventListener('pause', () => {
+        setMusicPlaying(false);
+      });
+      audio.addEventListener('error', () => {
+        const nextIdx = bgmCandidateIdxRef.current + 1;
+        if (nextIdx < bgmCandidatesRef.current.length) {
+          bgmCandidateIdxRef.current = nextIdx;
+          audio.src = bgmCandidatesRef.current[nextIdx];
+          audio.load();
+          if (!musicPausedByUserRef.current && gameStateRef.current === 'PLAYING') {
+            void audio.play().catch(() => {
+              setMusicPlaying(false);
+            });
+          }
+        } else {
+          setMusicPlaying(false);
+          setMusicError('Musik tidak dapat dimuat (pastikan file Google Drive publik).');
+        }
+      });
+
+      bgmAudioRef.current = audio;
+    }
+
+    const audio = bgmAudioRef.current;
+
+    if (bgmTrackKeyRef.current !== activeSceneMusicUrl) {
+      bgmTrackKeyRef.current = activeSceneMusicUrl;
+      bgmCandidatesRef.current = candidates;
+      bgmCandidateIdxRef.current = 0;
+      setMusicError(null);
+      audio.src = candidates[0];
+      audio.load();
+    }
+
+    if (musicPausedByUser) {
+      audio.pause();
+      setMusicPlaying(false);
+    } else {
+      void audio.play().catch(() => {
+        // Autoplay blocked prior to first gesture — will resume on next interaction or Play click
+        setMusicPlaying(false);
+      });
+    }
+  }, [gameState, activeSceneMusicUrl, musicPausedByUser]);
+
+  // If autoplay was initially blocked before first click, start BGM smoothly on user interaction
+  const ensureMusicStartedIfAllowed = useCallback(() => {
+    if (
+      gameStateRef.current === 'PLAYING' &&
+      !musicPausedByUserRef.current &&
+      bgmAudioRef.current &&
+      bgmTrackKeyRef.current &&
+      bgmAudioRef.current.paused
+    ) {
+      void bgmAudioRef.current.play().catch(() => {
+        // Ignore if still blocked or errored
+      });
+    }
+  }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    if (!activeSceneMusicUrl) return;
+    if (musicPlaying) {
+      setMusicPausedByUser(true);
+      bgmAudioRef.current?.pause();
+      setMusicPlaying(false);
+    } else {
+      setMusicPausedByUser(false);
+      setMusicError(null);
+      const audio = bgmAudioRef.current;
+      if (audio) {
+        if (!audio.src && bgmCandidatesRef.current.length > 0) {
+          bgmCandidateIdxRef.current = 0;
+          audio.src = bgmCandidatesRef.current[0];
+          audio.load();
+        }
+        void audio.play().catch(() => {
+          notify('Musik tidak dapat diputar. Periksa akses publik file Google Drive.');
+        });
+      }
+    }
+  }, [activeSceneMusicUrl, musicPlaying, notify]);
 
   const recordLineToBacklog = useCallback(
     (sceneId: string, idx: number) => {
@@ -185,6 +336,7 @@ export function VNPlayer({
   );
 
   const handleAdvance = useCallback(() => {
+    ensureMusicStartedIfAllowed();
     if (!currentScene) return;
 
     // Next dialogue line within current scene
@@ -215,7 +367,7 @@ export function VNPlayer({
     setAutoPlay(false);
     setGameState('ENDING');
     if (soundEnabled) vnSound.playEnding();
-  }, [currentScene, lineIndex, project.scenes, soundEnabled]);
+  }, [currentScene, lineIndex, project.scenes, soundEnabled, ensureMusicStartedIfAllowed]);
 
   const handleStepBack = useCallback(() => {
     if (showChoices) {
@@ -526,7 +678,31 @@ export function VNPlayer({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {gameState === 'PLAYING' && hasSceneMusic && (
+              <button
+                type="button"
+                onClick={handleToggleMusic}
+                aria-pressed={musicPlaying}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap ${
+                  musicPlaying
+                    ? 'bg-[#DC4C3E]/18 border-[#DC4C3E]/40 text-[#F8B4AC] hover:bg-[#DC4C3E]/26'
+                    : 'bg-white/8 border-transparent text-slate-200 hover:bg-white/14'
+                }`}
+                title={
+                  musicError ||
+                  (musicPlaying ? 'Jeda musik latar babak ini' : 'Putar musik latar babak ini')
+                }
+              >
+                {musicPlaying ? (
+                  <Pause className="w-3.5 h-3.5" />
+                ) : (
+                  <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
+                )}
+                <span>{musicPlaying ? 'Jeda Musik' : 'Putar Musik'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={likeBusy}
@@ -873,6 +1049,31 @@ export function VNPlayer({
             >
               Teks: {SPEED_LABELS[textSpeed]}
             </button>
+
+            {hasSceneMusic && (
+              <button
+                type="button"
+                onClick={handleToggleMusic}
+                aria-pressed={musicPlaying}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  musicPlaying
+                    ? 'bg-[#DC4C3E]/20 text-[#F8B4AC] border border-[#DC4C3E]/40 hover:bg-[#DC4C3E]/28'
+                    : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                }`}
+                title={
+                  musicError ||
+                  (musicPlaying ? 'Jeda musik latar' : 'Putar musik latar')
+                }
+                aria-label={musicPlaying ? 'Jeda musik latar' : 'Putar musik latar'}
+              >
+                {musicPlaying ? (
+                  <Pause className="w-3.5 h-3.5" />
+                ) : (
+                  <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
+                )}
+                <span>{musicPlaying ? 'Jeda Musik' : 'Putar Musik'}</span>
+              </button>
+            )}
 
             <button
               type="button"
