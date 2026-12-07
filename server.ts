@@ -1,10 +1,10 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import { handleGdriveAudioRequest } from './api/gdrive-audio.ts';
+import { handleVisitorKeyRequest } from './api/visitor-key.ts';
 
 dotenv.config();
 
@@ -14,34 +14,6 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Derive a consistent server-side HMAC key for privacy-preserving IP hashing
-const VISITOR_HMAC_KEY =
-  process.env.VISITOR_HASH_SALT?.trim() ||
-  crypto
-    .createHash('sha256')
-    .update(`narra-story:${process.env.APP_URL || 'local-runtime'}`)
-    .digest('hex');
-
-function extractClientIp(req: express.Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
-  } else if (Array.isArray(forwarded) && forwarded.length > 0) {
-    const first = forwarded[0]?.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return req.ip || req.socket.remoteAddress || 'unknown';
-}
-
-function getUtcDayBucket(): string {
-  const now = new Date();
-  const y = now.getUTCFullYear();
-  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(now.getUTCDate()).padStart(2, '0');
-  return `${y}${m}${d}`;
-}
-
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
@@ -49,21 +21,7 @@ async function startServer() {
 
   // Privacy-preserving per-IP visitor key for visit & read deduplication
   app.get('/api/visitor-key', (req, res) => {
-    const clientIp = extractClientIp(req);
-    const ipHash = crypto
-      .createHmac('sha256', VISITOR_HMAC_KEY)
-      .update(clientIp)
-      .digest('hex')
-      .slice(0, 20);
-    const dayBucket = getUtcDayBucket();
-
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      ipHash,
-      dayBucket,
-      visitKey: `v_${ipHash}_${dayBucket}`,
-      readKey: `r_${ipHash}`,
-    });
+    handleVisitorKeyRequest(req, res);
   });
 
   // Safe Google Drive public audio streaming endpoints (supports ?id=... and /:fileId, GET & HEAD)
