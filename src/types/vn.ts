@@ -21,6 +21,8 @@ export const CHARACTER_EXPRESSIONS: { value: CharacterExpression; label: string 
 
 export type SpriteDisplayMode = 'cutout' | 'framed' | 'transparent';
 
+export type CharacterCategory = 'character' | 'special_image';
+
 export type SceneTransition = 'fade' | 'cut' | 'flash';
 
 export type BackgroundFilter = 'none' | 'warm' | 'night' | 'rain' | 'sepia';
@@ -35,6 +37,15 @@ export interface VNCharacter {
   imageUrl: string;
   expressionImages?: Partial<Record<CharacterExpression, string>>;
   spriteMode: SpriteDisplayMode;
+  category?: CharacterCategory;
+}
+
+export function isCharacterCountedInCover(character: VNCharacter): boolean {
+  return character.category !== 'special_image';
+}
+
+export function countCoverCharacters(characters: VNCharacter[]): number {
+  return characters.filter(isCharacterCountedInCover).length;
 }
 
 export function resolveCharacterImage(

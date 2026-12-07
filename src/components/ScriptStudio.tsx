@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   CHARACTER_EXPRESSIONS,
+  countCoverCharacters,
   resolveCharacterImage,
   type BackgroundFilter,
   type CharacterExpression,
@@ -560,7 +561,7 @@ export function ScriptStudio({
                   {project.title}
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                  {project.scenes.length} babak · {project.characters.length} karakter ·{' '}
+                  {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
                   {project.backgrounds.length} latar
                   {extractYouTubeVideoId(project.coverVideoUrl) ? ' · Video YT' : ''}
                 </p>

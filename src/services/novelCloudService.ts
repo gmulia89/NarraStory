@@ -17,6 +17,7 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CHARACTER_EXPRESSIONS,
+  countCoverCharacters,
   type BackgroundFilter,
   type CharacterExpression,
   type SceneTransition,
@@ -359,6 +360,7 @@ export async function publishNovelProject(
       imageUrl: imgRes.url,
       expressionImages: sanitizedExpressions,
       spriteMode: ch.spriteMode,
+      category: ch.category === 'special_image' ? 'special_image' : 'character',
     };
   });
 
@@ -409,7 +411,7 @@ export async function publishNovelProject(
         startSceneId,
         status: options.status,
         sceneCount: limitedScenes.length,
-        characterCount: sanitizedChars.length,
+        characterCount: countCoverCharacters(sanitizedChars),
         characters: sanitizedChars,
         backgrounds: sanitizedBgs,
         visitCount: typeof existingData.visitCount === 'number' ? existingData.visitCount : 0,
@@ -495,7 +497,7 @@ export async function publishNovelProject(
         startSceneId,
         status: options.status,
         sceneCount: limitedScenes.length,
-        characterCount: sanitizedChars.length,
+        characterCount: countCoverCharacters(sanitizedChars),
         characters: sanitizedChars,
         backgrounds: sanitizedBgs,
         likesCount: 0,

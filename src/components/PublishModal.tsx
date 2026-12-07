@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { signInWithGoogle, signOutUser } from '../firebase';
-import type { VNProject } from '../types/vn';
+import { countCoverCharacters, type VNProject } from '../types/vn';
 import {
   buildShareUrl,
   deletePublishedNovel,
@@ -168,7 +168,7 @@ export function PublishModal({
             </h3>
             <p className="text-xs text-slate-400 mt-1 line-clamp-2">{project.subtitle}</p>
             <p className="text-xs text-slate-500 mt-2 font-mono tabular-nums">
-              {project.scenes.length} babak · {project.characters.length} karakter ·{' '}
+              {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
               {project.backgrounds.length} latar
               {extractYouTubeVideoId(project.coverVideoUrl) ? ' · Video YouTube' : ''}
             </p>

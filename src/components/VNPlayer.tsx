@@ -21,11 +21,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type {
-  VNBacklogEntry,
-  VNChoice,
-  VNProject,
-  VNSaveSlot,
+import {
+  countCoverCharacters,
+  type VNBacklogEntry,
+  type VNChoice,
+  type VNProject,
+  type VNSaveSlot,
 } from '../types/vn';
 import { VNStage, type TextSpeed, type VNStageHandle } from './VNStage';
 import { vnSound } from '../utils/soundFx';
@@ -880,7 +881,7 @@ export function VNPlayer({
               <div className="relative z-10 w-full bg-[#0D1017] md:bg-transparent md:h-full p-5 sm:p-8 md:p-14 flex flex-col md:flex-row md:items-end justify-between gap-6 md:gap-8">
                 <div className="max-w-xl">
                   <p className="text-xs sm:text-sm text-[#E8B86D] font-medium mb-2">
-                    Visual Novel Interaktif · {project.scenes.length} babak · {project.characters.length} karakter
+                    Visual Novel Interaktif · {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter
                   </p>
                   <h1
                     className="text-2xl sm:text-4xl md:text-5xl font-semibold text-white tracking-tight leading-[1.14] [text-wrap:balance]"

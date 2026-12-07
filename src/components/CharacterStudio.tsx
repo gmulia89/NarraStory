@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react';
-import { ImagePlus, Plus, Trash2, Upload, UserPlus, X } from 'lucide-react';
+import { ImagePlus, Layers, Plus, Trash2, Upload, User, UserPlus, X } from 'lucide-react';
 import {
   CHARACTER_EXPRESSIONS,
+  countCoverCharacters,
+  isCharacterCountedInCover,
+  type CharacterCategory,
   type CharacterExpression,
   type SpriteDisplayMode,
   type VNCharacter,
@@ -113,6 +116,7 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
       imageUrl: '',
       expressionImages: {},
       spriteMode: 'framed',
+      category: 'character',
     };
     onUpdateProject((prev) => ({
       ...prev,
@@ -181,8 +185,16 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
             Pemeran & Karakter
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Tambahkan foto utama dan beberapa foto ekspresi berbeda (Senang, Sedih, Terkejut, Serius, Marah, Malu) untuk setiap tokoh.
+            Atur foto tokoh, ekspresi, serta kategori apakah masuk hitungan karakter di sampul atau sebagai gambar khusus.
           </p>
+          {project.characters.length > 0 && (
+            <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
+              {countCoverCharacters(project.characters)} tokoh dihitung di sampul
+              {project.characters.length - countCoverCharacters(project.characters) > 0
+                ? ` · ${project.characters.length - countCoverCharacters(project.characters)} gambar khusus`
+                : ''}
+            </p>
+          )}
         </div>
 
         <button
@@ -267,8 +279,11 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                     <p className="text-xs text-slate-400 line-clamp-1 mt-0.5 leading-snug">
                       {char.role}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
-                      {photoCount} foto tersimpan
+                    <p className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums truncate">
+                      {photoCount} foto
+                      {isCharacterCountedInCover(char)
+                        ? ' · Tokoh'
+                        : ' · Gambar Khusus'}
                     </p>
                   </div>
                 </button>
@@ -517,13 +532,65 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">Nama Karakter</label>
+                  <label className="block text-xs text-slate-400 mb-1.5">Nama Karakter / Gambar</label>
                   <input
                     type="text"
                     value={activeChar.name}
                     onChange={(e) => updateChar(activeChar.id, { name: e.target.value })}
                     className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                   />
+                </div>
+
+                {/* Category & Cover Count Toggle */}
+                <div>
+                  <label className="block text-xs text-slate-400 mb-2">
+                    Kategori &amp; Hitungan di Sampul
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          value: 'character' as CharacterCategory,
+                          title: 'Tokoh Cerita',
+                          desc: 'Masuk hitungan jumlah karakter di layar sampul novel.',
+                          Icon: User,
+                        },
+                        {
+                          value: 'special_image' as CharacterCategory,
+                          title: 'Gambar Khusus',
+                          desc: 'Untuk ilustrasi/properti khusus; tidak dihitung di sampul.',
+                          Icon: Layers,
+                        },
+                      ] as const
+                    ).map(({ value, title, desc, Icon }) => {
+                      const currentCategory: CharacterCategory = isCharacterCountedInCover(activeChar)
+                        ? 'character'
+                        : 'special_image';
+                      const isActive = currentCategory === value;
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => updateChar(activeChar.id, { category: value })}
+                          className={`text-left p-3 rounded-lg border transition-colors ${
+                            isActive
+                              ? 'bg-[#1D2432] border-[#DC4C3E] text-white'
+                              : 'bg-[#0E1117] border-white/10 text-slate-300 hover:border-white/20'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 text-xs font-semibold">
+                            <Icon
+                              className={`w-3.5 h-3.5 ${
+                                isActive ? 'text-[#E8B86D]' : 'text-slate-400'
+                              }`}
+                            />
+                            <span>{title}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-1 leading-snug">{desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div>
