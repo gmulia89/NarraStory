@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ImagePlus, Layers, Plus, Trash2, Upload, User, UserPlus, X } from 'lucide-react';
+import { Globe, ImagePlus, Layers, Plus, Trash2, Upload, User, UserPlus, X } from 'lucide-react';
 import {
   CHARACTER_EXPRESSIONS,
   countCoverCharacters,
@@ -21,6 +21,7 @@ import {
 interface CharacterStudioProps {
   project: VNProject;
   onUpdateProject: (updater: (prev: VNProject) => VNProject) => void;
+  onOpenPublishModal?: () => void;
 }
 
 const ACCENT_SWATCHES = ['#E8B86D', '#73C29B', '#E57A6E', '#7AA6E5', '#C39BE8', '#F2C185'];
@@ -44,7 +45,11 @@ function getSlotImageUrl(char: VNCharacter, expr: CharacterExpression): string {
   return char.expressionImages?.[expr] || '';
 }
 
-export function CharacterStudio({ project, onUpdateProject }: CharacterStudioProps) {
+export function CharacterStudio({
+  project,
+  onUpdateProject,
+  onOpenPublishModal,
+}: CharacterStudioProps) {
   const [selectedId, setSelectedId] = useState<string>(project.characters[0]?.id ?? '');
   const [activeExpression, setActiveExpression] = useState<CharacterExpression>('normal');
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -197,14 +202,26 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={handleAddCharacter}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Tambah Karakter</span>
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {project.publishedNovelId && onOpenPublishModal && (
+            <button
+              type="button"
+              onClick={onOpenPublishModal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/16 border border-white/12 text-white text-sm font-medium transition-colors whitespace-nowrap"
+            >
+              <Globe className="w-4 h-4 text-[#E8B86D]" />
+              <span>Perbarui Publikasi</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleAddCharacter}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Karakter</span>
+          </button>
+        </div>
       </div>
 
       {project.characters.length === 0 ? (
@@ -591,6 +608,11 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                       );
                     })}
                   </div>
+                  {project.publishedNovelId && (
+                    <p className="text-[11px] text-slate-500 mt-2 leading-snug">
+                      Setelah mengubah kategori, klik <strong className="text-slate-300">Perbarui Publikasi</strong> agar hitungan karakter di Galeri dan pembaca umum ikut diperbarui.
+                    </p>
+                  )}
                 </div>
 
                 <div>

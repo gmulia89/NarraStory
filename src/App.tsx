@@ -544,6 +544,7 @@ export default function App() {
             key={project.id}
             project={project}
             onUpdateProject={handleUpdateProject}
+            onOpenPublishModal={() => setShowPublishModal(true)}
           />
         )}
 
