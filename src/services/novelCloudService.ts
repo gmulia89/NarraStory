@@ -26,6 +26,7 @@ import {
   type VNScene,
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
+import { normalizeImageUrl } from '../utils/imageUrl';
 
 export const OWNER_EMAIL = 'giri.muliawan@gmail.com';
 
@@ -60,6 +61,16 @@ export interface PublishedNovelSummary {
   lastReadKey?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export interface PublishedSceneItem {
+  id: string;
+  order: number;
+  title: string;
+  backgroundId: string;
+  lineCount: number;
+  isEnding: boolean;
+  endingTitle?: string;
 }
 
 export interface PublishResult {
@@ -99,13 +110,13 @@ function clampString(val: string | undefined | null, maxLen: number, fallback = 
 }
 
 function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; replaced: boolean } {
-  const trimmed = (url ?? '').trim();
-  if (!trimmed) return { url: '', replaced: false };
+  const normalized = normalizeImageUrl(url ?? '').url;
+  if (!normalized) return { url: '', replaced: false };
   if (
-    trimmed.length <= 600 &&
-    (trimmed.startsWith('/src/assets/') || trimmed.startsWith('https://'))
+    normalized.length <= 600 &&
+    (normalized.startsWith('/src/assets/') || normalized.startsWith('https://'))
   ) {
-    return { url: trimmed, replaced: false };
+    return { url: normalized, replaced: false };
   }
   return { url: fallbackUrl, replaced: true };
 }
@@ -568,6 +579,31 @@ export async function listMyPublishedNovels(ownerUid: string): Promise<Published
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPublishedNovelScenesIndex(
+  novelId: string,
+): Promise<PublishedSceneItem[]> {
+  const scenesPath = `novels/${novelId}/scenes`;
+  try {
+    const scenesSnap = await getDocs(query(collection(db, scenesPath), limit(50)));
+    const items = scenesSnap.docs.map((d, idx) => {
+      const data = d.data() as Partial<VNScene> & { order?: number };
+      return {
+        id: data.id || d.id,
+        order: typeof data.order === 'number' ? data.order : idx,
+        title: data.title || `Babak ${idx + 1}`,
+        backgroundId: data.backgroundId || '',
+        lineCount: Array.isArray(data.lines) ? data.lines.length : 0,
+        isEnding: Boolean(data.isEnding),
+        endingTitle: data.endingTitle || undefined,
+      };
+    });
+    items.sort((a, b) => a.order - b.order);
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, scenesPath);
   }
 }
 

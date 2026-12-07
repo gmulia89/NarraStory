@@ -9,6 +9,7 @@ import {
   EyeOff,
   FolderOpen,
   Heart,
+  ListOrdered,
   Play,
   RotateCcw,
   Save,
@@ -37,6 +38,7 @@ import {
   toggleNovelLike,
   type PublishedNovelSummary,
 } from '../services/novelCloudService';
+import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
 
 type PlayerState = 'TITLE_MENU' | 'PLAYING' | 'ENDING';
 
@@ -105,6 +107,7 @@ export function VNPlayer({
   const [textSpeed, setTextSpeed] = useState<TextSpeed>('normal');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [showBacklog, setShowBacklog] = useState(false);
+  const [showChaptersModal, setShowChaptersModal] = useState(false);
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -292,7 +295,7 @@ export function VNPlayer({
 
   // Keyboard shortcuts during Playing mode
   useEffect(() => {
-    if (gameState !== 'PLAYING' || showBacklog || saveModalMode) return;
+    if (gameState !== 'PLAYING' || showBacklog || saveModalMode || showChaptersModal) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -338,6 +341,7 @@ export function VNPlayer({
     gameState,
     showBacklog,
     saveModalMode,
+    showChaptersModal,
     hideUi,
     showChoices,
     currentScene,
@@ -568,9 +572,15 @@ export function VNPlayer({
             <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
               {coverBg?.imageUrl ? (
                 <img
-                  src={coverBg.imageUrl}
+                  src={resolvePlayableImageUrl(coverBg.imageUrl)}
                   alt={project.title}
                   referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                    if (fallback && e.currentTarget.src !== fallback) {
+                      e.currentTarget.src = fallback;
+                    }
+                  }}
                   className="w-full h-full object-cover scale-[1.01]"
                 />
               ) : (
@@ -608,6 +618,17 @@ export function VNPlayer({
                   <Play className="w-4 h-4 fill-current" />
                   <span>Mulai Cerita</span>
                 </button>
+
+                {project.scenes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowChaptersModal(true)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                  >
+                    <ListOrdered className="w-4 h-4 text-[#E8B86D]" />
+                    <span>Pilih Babak</span>
+                  </button>
+                )}
 
                 {latestSave && (
                   <button
@@ -676,12 +697,18 @@ export function VNPlayer({
             <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
               {coverBg?.imageUrl && (
                 <img
-                  src={
+                  src={resolvePlayableImageUrl(
                     project.backgrounds.find((b) => b.id === currentScene.backgroundId)?.imageUrl ||
-                    coverBg.imageUrl
-                  }
+                      coverBg.imageUrl,
+                  )}
                   alt={currentScene.title}
                   referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                    if (fallback && e.currentTarget.src !== fallback) {
+                      e.currentTarget.src = fallback;
+                    }
+                  }}
                   className="w-full h-full object-cover md:brightness-[0.45]"
                 />
               )}
@@ -805,6 +832,15 @@ export function VNPlayer({
             >
               <BookOpen className="w-3.5 h-3.5" />
               <span>Riwayat</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowChaptersModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition-colors whitespace-nowrap"
+            >
+              <ListOrdered className="w-3.5 h-3.5 text-[#E8B86D]" />
+              <span>Babak</span>
             </button>
 
             <button
@@ -1031,6 +1067,97 @@ export function VNPlayer({
                   </div>
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CHAPTER / BABAK PICKER MODAL */}
+      {showChaptersModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowChaptersModal(false)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[80vh] rounded-xl bg-[#151A23] border border-white/12 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-white/8">
+              <div>
+                <h3 className="text-base font-semibold text-white">Pilih Babak</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {project.scenes.length} babak tersedia · pilih untuk langsung melompat
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChaptersModal(false)}
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors"
+                aria-label="Tutup daftar babak"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+              {project.scenes.map((scene, idx) => {
+                const bg = project.backgrounds.find((b) => b.id === scene.backgroundId) ?? coverBg;
+                const thumbUrl = resolvePlayableImageUrl(bg?.imageUrl);
+                const isCurrent = gameState === 'PLAYING' && currentScene?.id === scene.id;
+                const isStart = scene.id === project.startSceneId;
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    onClick={() => {
+                      setShowChaptersModal(false);
+                      startNewGame(scene.id);
+                    }}
+                    className={`w-full text-left p-3 rounded-lg border transition-colors flex items-center gap-3.5 ${
+                      isCurrent
+                        ? 'bg-[#1A212E] border-[#DC4C3E]/70'
+                        : 'bg-[#0E1117] hover:bg-[#1A212E] border-white/8 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="w-20 aspect-video rounded-md overflow-hidden bg-[#181E29] border border-white/8 shrink-0">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={scene.title}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                            if (fallback && e.currentTarget.src !== fallback) {
+                              e.currentTarget.src = fallback;
+                            }
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[11px] font-mono text-slate-500">
+                          {idx + 1}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+                        <span className="text-[#E8B86D]">Babak {idx + 1}</span>
+                        {isStart && <span>· Pembuka</span>}
+                        {scene.isEnding && <span>· Akhir</span>}
+                        {isCurrent && <span className="text-[#73C29B]">· Sedang dibaca</span>}
+                      </div>
+                      <p className="text-sm font-medium text-white truncate mt-0.5">{scene.title}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                        {scene.lines.length} dialog
+                        {scene.endingTitle ? ` · ${scene.endingTitle}` : ''}
+                      </p>
+                    </div>
+
+                    <Play className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

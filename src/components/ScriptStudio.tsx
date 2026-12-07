@@ -8,6 +8,7 @@ import {
   FilePlus2,
   FlipHorizontal2,
   GitBranch,
+  Globe,
   Play,
   Plus,
   RotateCcw,
@@ -50,6 +51,7 @@ interface ScriptStudioProps {
   onResetStarter: () => void;
   onImportProject: (imported: VNProject) => void;
   onNavigateTab: (tab: 'characters' | 'backgrounds') => void;
+  onOpenPublishModal: () => void;
 }
 
 const POSITIONS: { value: CharacterPosition; label: string }[] = [
@@ -85,6 +87,7 @@ export function ScriptStudio({
   onResetStarter,
   onImportProject,
   onNavigateTab,
+  onOpenPublishModal,
 }: ScriptStudioProps) {
   const activeScene =
     project.scenes.find((s) => s.id === selectedSceneId) ?? project.scenes[0] ?? null;
@@ -430,6 +433,17 @@ export function ScriptStudio({
                 <Settings2 className="w-4 h-4" />
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={onOpenPublishModal}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs font-semibold text-white transition-colors shadow-sm"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>
+                {project.publishedNovelId ? 'Kelola & Perbarui Publikasi' : 'Publikasikan Novel'}
+              </span>
+            </button>
           </div>
 
           {/* Scenes Section */}

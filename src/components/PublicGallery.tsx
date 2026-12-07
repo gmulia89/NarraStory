@@ -7,14 +7,17 @@ import {
   Download,
   Globe,
   Heart,
+  ListOrdered,
   Play,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 import { signInWithGoogle } from '../firebase';
 import {
   buildShareUrl,
   deletePublishedNovel,
+  fetchPublishedNovelScenesIndex,
   fetchUserLikedNovelIds,
   listMyPublishedNovels,
   listPublicNovels,
@@ -22,12 +25,14 @@ import {
   MIN_READ_SECONDS,
   toggleNovelLike,
   type PublishedNovelSummary,
+  type PublishedSceneItem,
 } from '../services/novelCloudService';
+import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
 
 interface PublicGalleryProps {
   user: User | null;
   isOwner: boolean;
-  onPlayPublished: (novelId: string) => void;
+  onPlayPublished: (novelId: string, sceneId?: string) => void;
   onLoadIntoStudio: (novelId: string) => void;
   onOpenPublishModal: () => void;
 }
@@ -47,6 +52,10 @@ export function PublicGallery({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
   const [likingIds, setLikingIds] = useState<Record<string, boolean>>({});
+  const [chapterModalNovel, setChapterModalNovel] = useState<PublishedNovelSummary | null>(null);
+  const [scenesCache, setScenesCache] = useState<Record<string, PublishedSceneItem[]>>({});
+  const [loadingChapters, setLoadingChapters] = useState(false);
+  const [chaptersError, setChaptersError] = useState<string | null>(null);
 
   const effectiveTab = isOwner ? tab : 'public';
 
@@ -157,6 +166,23 @@ export function PublicGallery({
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus cerita.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleOpenChapterPicker = async (novel: PublishedNovelSummary) => {
+    setChapterModalNovel(novel);
+    setChaptersError(null);
+    if (scenesCache[novel.id]) {
+      return;
+    }
+    setLoadingChapters(true);
+    try {
+      const items = await fetchPublishedNovelScenesIndex(novel.id);
+      setScenesCache((prev) => ({ ...prev, [novel.id]: items }));
+    } catch {
+      setChaptersError('Gagal memuat daftar babak untuk cerita ini. Coba lagi.');
+    } finally {
+      setLoadingChapters(false);
     }
   };
 
@@ -288,9 +314,15 @@ export function PublicGallery({
                 <div className="relative aspect-video bg-[#0E1117] overflow-hidden">
                   {novel.coverImageUrl && (
                     <img
-                      src={novel.coverImageUrl}
+                      src={resolvePlayableImageUrl(novel.coverImageUrl)}
                       alt={novel.title}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                        if (fallback && e.currentTarget.src !== fallback) {
+                          e.currentTarget.src = fallback;
+                        }
+                      }}
                       className="w-full h-full object-cover"
                     />
                   )}
@@ -318,79 +350,95 @@ export function PublicGallery({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-3 border-t border-white/6">
-                    <button
-                      type="button"
-                      onClick={() => onPlayPublished(novel.id)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-xs font-semibold transition-colors whitespace-nowrap"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Mainkan</span>
-                    </button>
+                  <div className="space-y-2 pt-3 border-t border-white/6">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onPlayPublished(novel.id)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Mainkan</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      disabled={Boolean(likingIds[novel.id])}
-                      aria-pressed={likedIds.has(novel.id)}
-                      onClick={() => void handleToggleLike(novel.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-medium transition-all duration-150 whitespace-nowrap disabled:opacity-60 active:scale-95 ${
-                        likedIds.has(novel.id)
-                          ? 'bg-rose-500/18 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
-                          : 'bg-white/8 border-transparent hover:bg-white/14 text-slate-200 hover:text-rose-300'
-                      }`}
-                      title={likedIds.has(novel.id) ? 'Batalkan suka' : 'Sukai cerita ini'}
-                      aria-label={
-                        likedIds.has(novel.id)
-                          ? `Batalkan suka pada ${novel.title}`
-                          : `Sukai ${novel.title}`
-                      }
-                    >
-                      <Heart
-                        className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                          likedIds.has(novel.id) ? 'fill-rose-500 text-rose-500 scale-110' : ''
-                        }`}
-                      />
-                      <span className="font-mono tabular-nums">{likes}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenChapterPicker(novel)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/15 text-slate-100 text-xs font-medium transition-colors whitespace-nowrap"
+                        title="Pilih babak untuk langsung dibaca"
+                      >
+                        <ListOrdered className="w-3.5 h-3.5 text-[#E8B86D]" />
+                        <span>Pilih Babak</span>
+                      </button>
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleCopyShare(novel.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-white/8 hover:bg-white/14 text-xs text-slate-200 transition-colors whitespace-nowrap"
-                      title="Salin tautan berbagi"
-                      aria-label={`Salin tautan ${novel.title}`}
-                    >
-                      {copiedId === novel.id ? (
-                        <Check className="w-3.5 h-3.5 text-[#73C29B]" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={Boolean(likingIds[novel.id])}
+                          aria-pressed={likedIds.has(novel.id)}
+                          onClick={() => void handleToggleLike(novel.id)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all duration-150 whitespace-nowrap disabled:opacity-60 active:scale-95 ${
+                            likedIds.has(novel.id)
+                              ? 'bg-rose-500/18 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
+                              : 'bg-white/6 border-transparent hover:bg-white/12 text-slate-200 hover:text-rose-300'
+                          }`}
+                          title={likedIds.has(novel.id) ? 'Batalkan suka' : 'Sukai cerita ini'}
+                          aria-label={
+                            likedIds.has(novel.id)
+                              ? `Batalkan suka pada ${novel.title}`
+                              : `Sukai ${novel.title}`
+                          }
+                        >
+                          <Heart
+                            className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                              likedIds.has(novel.id) ? 'fill-rose-500 text-rose-500 scale-110' : ''
+                            }`}
+                          />
+                          <span className="font-mono tabular-nums">{likes}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopyShare(novel.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/6 hover:bg-white/12 text-xs text-slate-200 transition-colors whitespace-nowrap"
+                          title="Salin tautan berbagi"
+                          aria-label={`Salin tautan ${novel.title}`}
+                        >
+                          {copiedId === novel.id ? (
+                            <Check className="w-3.5 h-3.5 text-[#73C29B]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedId === novel.id ? 'Tersalin' : 'Tautan'}</span>
+                        </button>
+                      </div>
+
+                      {isOwner && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onLoadIntoStudio(novel.id)}
+                            className="p-1.5 rounded-lg bg-white/6 hover:bg-white/14 text-slate-200 transition-colors"
+                            title="Muat ke Studio untuk disunting"
+                            aria-label={`Sunting ${novel.title}`}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingId === novel.id}
+                            onClick={() => void handleDelete(novel.id)}
+                            className="p-1.5 rounded-lg bg-white/6 hover:bg-red-500/20 text-slate-400 hover:text-red-300 transition-colors"
+                            title="Tarik publikasi"
+                            aria-label={`Hapus publikasi ${novel.title}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
-                      <span>{copiedId === novel.id ? 'Tersalin' : 'Tautan'}</span>
-                    </button>
-
-                    {isOwner && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onLoadIntoStudio(novel.id)}
-                          className="p-2 rounded-lg bg-white/8 hover:bg-white/14 text-slate-200 transition-colors"
-                          title="Muat ke Studio untuk disunting"
-                          aria-label={`Sunting ${novel.title}`}
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deletingId === novel.id}
-                          onClick={() => void handleDelete(novel.id)}
-                          className="p-2 rounded-lg bg-white/6 hover:bg-red-500/20 text-slate-400 hover:text-red-300 transition-colors"
-                          title="Tarik publikasi"
-                          aria-label={`Hapus publikasi ${novel.title}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
+                    </div>
                   </div>
                 </div>
               </article>
@@ -407,6 +455,148 @@ export function PublicGallery({
           </span>
         </span>
       </div>
+
+      {/* Chapter / Babak Picker Modal */}
+      {chapterModalNovel && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setChapterModalNovel(null)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[82vh] rounded-xl bg-[#151A23] border border-white/12 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-white/8">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-[#E8B86D]">Pilih Babak Cerita</p>
+                <h3
+                  className="text-lg font-semibold text-white truncate mt-0.5"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  {chapterModalNovel.title}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Ketuk salah satu babak di bawah untuk langsung membacanya.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChapterModalNovel(null)}
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors shrink-0"
+                aria-label="Tutup daftar babak"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+              {loadingChapters && !scenesCache[chapterModalNovel.id] ? (
+                <div className="space-y-2.5">
+                  {[0, 1, 2].map((i) => (
+                    <div
+                      key={i}
+                      className="h-16 rounded-lg bg-white/5 border border-white/6 animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : chaptersError ? (
+                <div className="rounded-lg bg-red-500/10 border border-red-500/20 p-4 text-xs text-red-300 text-center space-y-2.5">
+                  <p>{chaptersError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenChapterPicker(chapterModalNovel)}
+                    className="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/16 text-white font-medium"
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
+              ) : (scenesCache[chapterModalNovel.id] ?? []).length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-8">
+                  Belum ada daftar babak yang tersedia untuk cerita ini.
+                </p>
+              ) : (
+                (scenesCache[chapterModalNovel.id] ?? []).map((scene, idx) => {
+                  const sceneBg = chapterModalNovel.backgrounds?.find(
+                    (b) => b.id === scene.backgroundId,
+                  );
+                  const thumbUrl = resolvePlayableImageUrl(
+                    sceneBg?.imageUrl || chapterModalNovel.coverImageUrl,
+                  );
+                  const isStart = scene.id === chapterModalNovel.startSceneId;
+                  return (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() => {
+                        const targetNovelId = chapterModalNovel.id;
+                        setChapterModalNovel(null);
+                        onPlayPublished(targetNovelId, scene.id);
+                      }}
+                      className="w-full text-left p-3 rounded-lg bg-[#0E1117] hover:bg-[#1A212E] border border-white/8 hover:border-[#DC4C3E]/60 transition-colors flex items-center gap-3.5 group"
+                    >
+                      <div className="w-20 sm:w-24 aspect-video rounded-md overflow-hidden bg-[#181E29] border border-white/8 shrink-0">
+                        {thumbUrl ? (
+                          <img
+                            src={thumbUrl}
+                            alt={scene.title}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                              if (fallback && e.currentTarget.src !== fallback) {
+                                e.currentTarget.src = fallback;
+                              }
+                            }}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[11px] font-mono text-slate-500">
+                            {idx + 1}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+                          <span className="text-[#E8B86D]">Babak {idx + 1}</span>
+                          {isStart && <span>· Pembuka</span>}
+                          {scene.isEnding && <span>· Akhir</span>}
+                        </div>
+                        <p className="text-sm font-medium text-white group-hover:text-white truncate mt-0.5">
+                          {scene.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                          {scene.lineCount} dialog
+                          {scene.endingTitle ? ` · ${scene.endingTitle}` : ''}
+                        </p>
+                      </div>
+
+                      <Play className="w-4 h-4 text-slate-500 group-hover:text-[#DC4C3E] shrink-0 transition-colors" />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-white/8 flex items-center justify-between gap-3 bg-[#11161F]">
+              <span className="text-xs text-slate-400 font-mono tabular-nums">
+                {scenesCache[chapterModalNovel.id]?.length ?? chapterModalNovel.sceneCount} babak
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetNovelId = chapterModalNovel.id;
+                  setChapterModalNovel(null);
+                  onPlayPublished(targetNovelId);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-xs font-semibold transition-colors"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Mulai dari Awal</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

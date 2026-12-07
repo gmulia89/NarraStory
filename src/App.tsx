@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { BookOpen, Globe, LogIn, LogOut, Pencil } from 'lucide-react';
+import { BookOpen, LogIn, LogOut } from 'lucide-react';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import type { AppView, VNProject, VNSaveSlot } from './types/vn';
 import { createStarterProject } from './data/starterProject';
@@ -112,7 +112,7 @@ export default function App() {
     }
   }, [projects, project.id, isOwner]);
 
-  const openPublishedNovel = useCallback(async (novelId: string) => {
+  const openPublishedNovel = useCallback(async (novelId: string, targetSceneId?: string) => {
     setLoadingSharedNovel(true);
     setSharedLoadError(null);
     setActiveView('play');
@@ -125,10 +125,16 @@ export default function App() {
           'Visual novel dengan tautan ini tidak ditemukan atau sudah ditarik oleh penulisnya.',
         );
       } else {
+        const hasTarget =
+          Boolean(targetSceneId) &&
+          loaded.project.scenes.some((sc) => sc.id === targetSceneId);
+        const resolvedSceneId = hasTarget
+          ? targetSceneId!
+          : loaded.project.startSceneId || loaded.project.scenes[0]?.id;
         setReaderNovel(loaded);
         setPlayLaunchConfig((prev) => ({
-          sceneId: loaded.project.startSceneId,
-          immediate: false,
+          sceneId: resolvedSceneId,
+          immediate: hasTarget,
           runKey: prev.runKey + 1,
         }));
       }
@@ -372,12 +378,12 @@ export default function App() {
     <div className="min-h-screen bg-[#0E1117] text-[#F3F4F6] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-40 h-14 bg-[#0E1117]/95 backdrop-blur-md border-b border-white/8">
-        <div className="max-w-[1440px] h-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-[1440px] h-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Single-element Brand Wordmark */}
           <button
             type="button"
             onClick={() => handleNavigate('gallery')}
-            className="text-lg font-semibold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC4C3E] rounded"
+            className="text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC4C3E] rounded"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             Narra Story
@@ -386,7 +392,7 @@ export default function App() {
           {/* Zone 2: Single-line Navigation Links (Owner sees full Studio + Gallery; Public sees Gallery) */}
           <nav
             aria-label="Navigasi utama"
-            className="flex items-center gap-4 sm:gap-7 overflow-x-auto"
+            className="min-w-0 flex items-center gap-4 sm:gap-7 overflow-x-auto"
           >
             {navItems.map((item) => {
               const isActive = activeView === item.id;
@@ -408,52 +414,19 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Primary Action & Account Sign-in / Sign-out */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            {isOwner ? (
+          {/* Zone 3: Account Sign-in / Sign-out */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            {user ? (
               <>
-                {activeView === 'play' && readerNovel ? (
-                  <button
-                    type="button"
-                    onClick={() => handleNavigate('script')}
-                    className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-white/10 hover:bg-white/16 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Buka Studio</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowPublishModal(true)}
-                    className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 shadow-sm"
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    <span>Publikasikan</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => void handleSignOut()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/15 disabled:opacity-60 text-xs sm:text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
-                  title={`Keluar dari akun ${user?.email ?? 'pemilik'}`}
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Keluar</span>
-                </button>
-              </>
-            ) : user ? (
-              <>
-                <span className="hidden sm:inline text-xs text-slate-400 truncate max-w-[170px]">
-                  {user.displayName || user.email} · Pembaca
+                <span className="hidden md:inline text-xs text-slate-400 truncate max-w-[190px]">
+                  {user.displayName || user.email} · {isOwner ? 'Pemilik' : 'Pembaca'}
                 </span>
                 <button
                   type="button"
                   disabled={authBusy}
                   onClick={() => void handleSignOut()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/8 hover:bg-white/15 disabled:opacity-60 text-xs sm:text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
-                  title={`Keluar dari akun ${user.email ?? 'pembaca'}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/15 disabled:opacity-60 text-xs sm:text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                  title={`Keluar dari akun ${user.email ?? (isOwner ? 'pemilik' : 'pembaca')}`}
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Keluar</span>
@@ -464,7 +437,7 @@ export default function App() {
                 type="button"
                 disabled={authBusy}
                 onClick={() => void handleLogin()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/16 disabled:opacity-60 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-lg bg-white/10 hover:bg-white/16 disabled:opacity-60 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>{authBusy ? 'Masuk...' : 'Masuk'}</span>
@@ -510,6 +483,7 @@ export default function App() {
             onResetStarter={handleResetStarter}
             onImportProject={handleImportProject}
             onNavigateTab={(tab) => handleNavigate(tab)}
+            onOpenPublishModal={() => setShowPublishModal(true)}
           />
         )}
 
@@ -585,7 +559,7 @@ export default function App() {
           <PublicGallery
             user={user}
             isOwner={isOwner}
-            onPlayPublished={(novelId) => void openPublishedNovel(novelId)}
+            onPlayPublished={(novelId, sceneId) => void openPublishedNovel(novelId, sceneId)}
             onLoadIntoStudio={(novelId) => void handleLoadPublishedIntoStudio(novelId)}
             onOpenPublishModal={() => setShowPublishModal(true)}
           />

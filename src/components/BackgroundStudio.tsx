@@ -2,6 +2,11 @@ import { useRef, useState } from 'react';
 import { ImagePlus, Link2, Plus, Trash2, Upload } from 'lucide-react';
 import type { BackgroundFilter, VNBackground, VNProject } from '../types/vn';
 import { createId, readImageFileAsDataUrl } from '../utils/storage';
+import {
+  getGoogleDriveFallbackUrl,
+  normalizeImageUrl,
+  resolvePlayableImageUrl,
+} from '../utils/imageUrl';
 
 interface BackgroundStudioProps {
   project: VNProject;
@@ -20,6 +25,7 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadTargetId, setUploadTargetId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [convertedBgIds, setConvertedBgIds] = useState<Record<string, boolean>>({});
 
   const appendBackground = (newBg: VNBackground) => {
     onUpdateProject((prev) => ({
@@ -114,7 +120,7 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
             Galeri Latar Tempat
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Unggah latar 16:9 kustom dari perangkatmu atau tambahkan lewat URL daring untuk publikasi.
+            Unggah latar 16:9 dari perangkatmu atau tempel langsung URL gambar maupun link bagikan Google Drive.
           </p>
         </div>
 
@@ -195,9 +201,15 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
                 <div className="relative aspect-video bg-[#0E1117] overflow-hidden flex items-center justify-center">
                   {bg.imageUrl ? (
                     <img
-                      src={bg.imageUrl}
+                      src={resolvePlayableImageUrl(bg.imageUrl)}
                       alt={bg.name}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                        if (fallback && e.currentTarget.src !== fallback) {
+                          e.currentTarget.src = fallback;
+                        }
+                      }}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -233,16 +245,27 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
                       placeholder="Catatan lokasi..."
                       className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-3 py-1.5 text-xs text-slate-300 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
                     />
-                    <input
-                      type="url"
-                      value={bg.imageUrl.startsWith('https://') ? bg.imageUrl : ''}
-                      onChange={(e) => {
-                        const val = e.target.value.trim();
-                        updateBackground(bg.id, { imageUrl: val });
-                      }}
-                      placeholder="URL gambar daring (https://...) untuk publikasi"
-                      className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-3 py-1.5 text-xs text-slate-300 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                    />
+                    <div>
+                      <input
+                        type="url"
+                        value={bg.imageUrl.startsWith('https://') ? bg.imageUrl : ''}
+                        onChange={(e) => {
+                          const normalized = normalizeImageUrl(e.target.value);
+                          setConvertedBgIds((prev) => ({
+                            ...prev,
+                            [bg.id]: normalized.convertedFromGDrive,
+                          }));
+                          updateBackground(bg.id, { imageUrl: normalized.url });
+                        }}
+                        placeholder="URL https:// atau link Google Drive (otomatis dikonversi)"
+                        className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-3 py-1.5 text-xs text-slate-300 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                      />
+                      {convertedBgIds[bg.id] && (
+                        <p className="mt-1 text-[11px] text-[#73C29B] leading-snug">
+                          Link Google Drive otomatis dikonversi. Pastikan akses file: Siapa saja yang memiliki link.
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   <div className="pt-2 flex items-center justify-between gap-2 border-t border-white/6">

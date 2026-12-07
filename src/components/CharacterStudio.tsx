@@ -9,6 +9,11 @@ import {
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
 import { createId, readImageFileAsDataUrl } from '../utils/storage';
+import {
+  getGoogleDriveFallbackUrl,
+  normalizeImageUrl,
+  resolvePlayableImageUrl,
+} from '../utils/imageUrl';
 
 interface CharacterStudioProps {
   project: VNProject;
@@ -40,6 +45,7 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
   const [selectedId, setSelectedId] = useState<string>(project.characters[0]?.id ?? '');
   const [activeExpression, setActiveExpression] = useState<CharacterExpression>('normal');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [gdriveNotice, setGdriveNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeChar =
@@ -93,6 +99,7 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
     setSelectedId(charId);
     setActiveExpression('normal');
     setUploadError(null);
+    setGdriveNotice(null);
   };
 
   const handleAddCharacter = () => {
@@ -159,7 +166,7 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
   };
 
   const activeSlotUrl = activeChar ? getSlotImageUrl(activeChar, activeExpression) : '';
-  const previewDisplayUrl = activeSlotUrl || activeChar?.imageUrl || '';
+  const previewDisplayUrl = resolvePlayableImageUrl(activeSlotUrl || activeChar?.imageUrl || '');
   const usingFallbackPreview =
     activeExpression !== 'normal' && !activeSlotUrl && Boolean(activeChar?.imageUrl);
 
@@ -231,9 +238,15 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                   <div className="w-14 h-16 rounded-lg overflow-hidden bg-[#0E1117] border border-white/10 shrink-0">
                     {char.imageUrl ? (
                       <img
-                        src={char.imageUrl}
+                        src={resolvePlayableImageUrl(char.imageUrl)}
                         alt={char.name}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                          if (fallback && e.currentTarget.src !== fallback) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
                         className="w-full h-full object-cover object-top"
                       />
                     ) : (
@@ -294,6 +307,12 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                         src={previewDisplayUrl}
                         alt={`${activeChar.name} (${activeExprMeta.label})`}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                          if (fallback && e.currentTarget.src !== fallback) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
                         className={`w-full h-full object-cover object-top transition-opacity ${
                           usingFallbackPreview ? 'opacity-45' : 'opacity-100'
                         }`}
@@ -343,23 +362,37 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
 
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">
-                    URL Foto {activeExprMeta.label} (https://)
+                    URL Foto {activeExprMeta.label} (https:// atau Google Drive)
                   </label>
                   <input
                     type="url"
                     value={activeSlotUrl.startsWith('https://') ? activeSlotUrl : ''}
                     onChange={(e) => {
-                      const val = e.target.value.trim();
+                      const normalized = normalizeImageUrl(e.target.value);
+                      if (normalized.convertedFromGDrive) {
+                        setGdriveNotice(
+                          'Tautan Google Drive otomatis dikonversi ke gambar langsung. Pastikan izin akses file: Siapa saja yang memiliki link.',
+                        );
+                      } else if (!normalized.isGoogleDrive) {
+                        setGdriveNotice(null);
+                      }
                       setExpressionImage(
                         activeChar.id,
                         activeExpression,
-                        val,
-                        val && activeExpression === 'normal' ? 'framed' : undefined,
+                        normalized.url,
+                        normalized.url && activeExpression === 'normal' ? 'framed' : undefined,
                       );
                     }}
-                    placeholder={`https://contoh.com/${activeExpression}.png`}
+                    placeholder="Tempel URL gambar atau link Google Drive..."
                     className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
                   />
+                  {gdriveNotice ? (
+                    <p className="mt-1.5 text-[11px] text-[#73C29B] leading-snug">{gdriveNotice}</p>
+                  ) : (
+                    <p className="mt-1 text-[10.5px] text-slate-500 leading-snug">
+                      Mendukung tempel langsung link bagikan Google Drive (otomatis dikonversi).
+                    </p>
+                  )}
                 </div>
 
                 {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
@@ -434,6 +467,7 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                           onClick={() => {
                             setActiveExpression(expr.value);
                             setUploadError(null);
+                            setGdriveNotice(null);
                           }}
                           className={`group rounded-lg overflow-hidden border text-left transition-all ${
                             isSelectedSlot
@@ -444,9 +478,15 @@ export function CharacterStudio({ project, onUpdateProject }: CharacterStudioPro
                           <div className="aspect-[3/4] w-full bg-[#0A0D12] overflow-hidden flex items-center justify-center relative">
                             {slotUrl ? (
                               <img
-                                src={slotUrl}
+                                src={resolvePlayableImageUrl(slotUrl)}
                                 alt={`${activeChar.name} ${expr.label}`}
                                 referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                                  if (fallback && e.currentTarget.src !== fallback) {
+                                    e.currentTarget.src = fallback;
+                                  }
+                                }}
                                 className="w-full h-full object-cover object-top"
                               />
                             ) : (

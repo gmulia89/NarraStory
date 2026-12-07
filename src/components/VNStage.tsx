@@ -13,6 +13,7 @@ import {
 } from '../types/vn';
 import { getCutoutSpriteUrl } from '../utils/spriteCutout';
 import { vnSound } from '../utils/soundFx';
+import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
 
 export type TextSpeed = 'slow' | 'normal' | 'fast' | 'instant';
 
@@ -63,10 +64,11 @@ function StageSprite({
   anySpeakerActive,
   compact,
 }: StageSpriteProps) {
-  const { url: sourceImageUrl, isCustomExpression } = resolveCharacterImage(
+  const { url: rawSourceImageUrl, isCustomExpression } = resolveCharacterImage(
     character,
     stageChar.expression,
   );
+  const sourceImageUrl = resolvePlayableImageUrl(rawSourceImageUrl);
   const [resolvedUrl, setResolvedUrl] = useState<string>(sourceImageUrl);
   const [failed, setFailed] = useState(false);
 
@@ -137,7 +139,14 @@ function StageSprite({
               src={resolvedUrl}
               alt={`${character.name} (${expr.label})`}
               referrerPolicy="no-referrer"
-              onError={() => setFailed(true)}
+              onError={() => {
+                const fallback = getGoogleDriveFallbackUrl(resolvedUrl);
+                if (fallback && resolvedUrl !== fallback) {
+                  setResolvedUrl(fallback);
+                } else {
+                  setFailed(true);
+                }
+              }}
               className={`w-full aspect-[3/4] object-cover object-top ${activeFilterClass} ${
                 stageChar.flipX ? '-scale-x-100' : ''
               }`}
@@ -149,7 +158,14 @@ function StageSprite({
             src={resolvedUrl}
             alt={`${character.name} (${expr.label})`}
             referrerPolicy="no-referrer"
-            onError={() => setFailed(true)}
+            onError={() => {
+              const fallback = getGoogleDriveFallbackUrl(resolvedUrl);
+              if (fallback && resolvedUrl !== fallback) {
+                setResolvedUrl(fallback);
+              } else {
+                setFailed(true);
+              }
+            }}
             className={`w-full h-auto object-contain select-none drop-shadow-[0_14px_24px_rgba(0,0,0,0.65)] ${activeFilterClass} ${
               stageChar.flipX ? '-scale-x-100' : ''
             }`}
@@ -226,9 +242,13 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
 
   const speakerName = line?.speakerAlias?.trim() || speaker?.name || null;
 
+  const normalizedBgUrl = resolvePlayableImageUrl(background?.imageUrl);
+  const [activeBgUrl, setActiveBgUrl] = useState<string>(normalizedBgUrl);
+
   useEffect(() => {
     setBgFailed(false);
-  }, [background?.imageUrl]);
+    setActiveBgUrl(normalizedBgUrl);
+  }, [normalizedBgUrl]);
 
   // Reset typewriter and scroll position whenever line ID or text changes
   useEffect(() => {
@@ -312,12 +332,19 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
       <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
         {/* Background Layer */}
         <div key={`${scene.id}-${background?.id}`} className="absolute inset-0 animate-vn-fade">
-          {background?.imageUrl && !bgFailed ? (
+          {activeBgUrl && !bgFailed ? (
             <img
-              src={background.imageUrl}
-              alt={background.name}
+              src={activeBgUrl}
+              alt={background?.name ?? 'Latar'}
               referrerPolicy="no-referrer"
-              onError={() => setBgFailed(true)}
+              onError={() => {
+                const fallback = getGoogleDriveFallbackUrl(activeBgUrl);
+                if (fallback && activeBgUrl !== fallback) {
+                  setActiveBgUrl(fallback);
+                } else {
+                  setBgFailed(true);
+                }
+              }}
               className={`w-full h-full object-cover transition-all duration-500 ${
                 BG_FILTER_CLASSES[activeFilter]
               }`}
