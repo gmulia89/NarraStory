@@ -6,17 +6,21 @@ import {
   Copy,
   Download,
   Globe,
+  Heart,
   Play,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
+import { signInWithGoogle } from '../firebase';
 import {
   buildShareUrl,
   deletePublishedNovel,
+  fetchUserLikedNovelIds,
   listMyPublishedNovels,
   listPublicNovels,
   MIN_READ_DIALOGS,
   MIN_READ_SECONDS,
+  toggleNovelLike,
   type PublishedNovelSummary,
 } from '../services/novelCloudService';
 
@@ -41,6 +45,8 @@ export function PublicGallery({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
+  const [likingIds, setLikingIds] = useState<Record<string, boolean>>({});
 
   const effectiveTab = isOwner ? tab : 'public';
 
@@ -75,6 +81,63 @@ export function PublicGallery({
     void loadNovels();
   }, [loadNovels]);
 
+  const novelIdsKey = novels.map((n) => n.id).join(',');
+
+  // Hydrate which displayed novels the signed-in reader/owner has already loved
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || !novelIdsKey) {
+      setLikedIds(new Set());
+      return;
+    }
+    let active = true;
+    fetchUserLikedNovelIds(novelIdsKey.split(','), uid)
+      .then((ids) => {
+        if (active) setLikedIds(ids);
+      })
+      .catch(() => {
+        // Non-fatal hydration failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, novelIdsKey]);
+
+  const handleToggleLike = async (novelId: string) => {
+    if (likingIds[novelId]) return;
+    setErrorMsg(null);
+    setLikingIds((prev) => ({ ...prev, [novelId]: true }));
+    try {
+      if (!user) {
+        await signInWithGoogle();
+      }
+      const currentlyLiked = likedIds.has(novelId);
+      const res = await toggleNovelLike(novelId, currentlyLiked);
+      setLikedIds((prev) => {
+        const next = new Set(prev);
+        if (res.liked) {
+          next.add(novelId);
+        } else {
+          next.delete(novelId);
+        }
+        return next;
+      });
+      if (res.delta !== 0) {
+        setNovels((prev) =>
+          prev.map((item) =>
+            item.id === novelId
+              ? { ...item, likesCount: Math.max(0, (item.likesCount ?? 0) + res.delta) }
+              : item,
+          ),
+        );
+      }
+    } catch {
+      setErrorMsg('Masuk dengan akun Google (sebagai Pembaca) untuk memberi suka pada cerita.');
+    } finally {
+      setLikingIds((prev) => ({ ...prev, [novelId]: false }));
+    }
+  };
+
   const handleCopyShare = async (novelId: string) => {
     try {
       await navigator.clipboard.writeText(buildShareUrl(novelId));
@@ -108,7 +171,9 @@ export function PublicGallery({
             Galeri Narra Story
           </h1>
           <p className="text-sm text-slate-400 mt-1.5 max-w-xl">
-            Pilih visual novel interaktif di bawah ini dan langsung mainkan tanpa perlu masuk akun.
+            {user && !isOwner
+              ? `Masuk sebagai ${user.displayName || user.email} · Pembaca (akses Galeri). Pilih cerita untuk membaca atau beri suka.`
+              : 'Pilih visual novel interaktif di bawah ini dan langsung mainkan tanpa perlu masuk akun.'}
           </p>
         </div>
 
@@ -261,6 +326,31 @@ export function PublicGallery({
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>Mainkan</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(likingIds[novel.id])}
+                      aria-pressed={likedIds.has(novel.id)}
+                      onClick={() => void handleToggleLike(novel.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-medium transition-all duration-150 whitespace-nowrap disabled:opacity-60 active:scale-95 ${
+                        likedIds.has(novel.id)
+                          ? 'bg-rose-500/18 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
+                          : 'bg-white/8 border-transparent hover:bg-white/14 text-slate-200 hover:text-rose-300'
+                      }`}
+                      title={likedIds.has(novel.id) ? 'Batalkan suka' : 'Sukai cerita ini'}
+                      aria-label={
+                        likedIds.has(novel.id)
+                          ? `Batalkan suka pada ${novel.title}`
+                          : `Sukai ${novel.title}`
+                      }
+                    >
+                      <Heart
+                        className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                          likedIds.has(novel.id) ? 'fill-rose-500 text-rose-500 scale-110' : ''
+                        }`}
+                      />
+                      <span className="font-mono tabular-nums">{likes}</span>
                     </button>
 
                     <button

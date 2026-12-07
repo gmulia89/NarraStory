@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Globe, Lock, LogIn, LogOut, Pencil } from 'lucide-react';
+import { BookOpen, Globe, LogIn, LogOut, Pencil } from 'lucide-react';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import type { AppView, VNProject, VNSaveSlot } from './types/vn';
 import { createStarterProject } from './data/starterProject';
@@ -71,8 +71,9 @@ export default function App() {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser && !isOwnerUser(nextUser)) {
+        setShowPublishModal(false);
         setAuthNotice(
-          `Akun ${nextUser.email ?? ''} masuk sebagai pembaca. Sisi editor hanya dapat diakses oleh pemilik Narra Story.`,
+          `Masuk sebagai Pembaca (${nextUser.displayName || nextUser.email || 'Pengunjung'}). Anda dapat mengakses Galeri dan menyukai cerita.`,
         );
       } else {
         setAuthNotice(null);
@@ -81,13 +82,19 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Automatically redirect non-owner away from restricted studio tabs if signed out
+  // Strictly keep guests & signed-in Readers in Gallery (or reading a published novel opened from Gallery)
   useEffect(() => {
-    if (!authReady) return;
-    if (!isOwner && (activeView === 'script' || activeView === 'characters' || activeView === 'backgrounds')) {
+    if (!authReady || isOwner) return;
+    const isRestrictedStudioView =
+      activeView === 'script' || activeView === 'characters' || activeView === 'backgrounds';
+    const isLocalDraftPlay =
+      activeView === 'play' && !readerNovel && !loadingSharedNovel && !getNovelIdFromUrl();
+
+    if (isRestrictedStudioView || isLocalDraftPlay) {
       setActiveView('gallery');
     }
-  }, [authReady, isOwner, activeView]);
+    setShowPublishModal(false);
+  }, [authReady, isOwner, activeView, readerNovel, loadingSharedNovel]);
 
   useEffect(() => {
     if (isOwner) {
@@ -131,7 +138,7 @@ export default function App() {
     }
   }, [openPublishedNovel]);
 
-  const handleOwnerLogin = async () => {
+  const handleLogin = async () => {
     setAuthBusy(true);
     setAuthNotice(null);
     try {
@@ -141,12 +148,32 @@ export default function App() {
           setActiveView('script');
         }
       } else {
+        setShowPublishModal(false);
+        if (!readerNovel) {
+          setActiveView('gallery');
+        }
         setAuthNotice(
-          `Akun ${cred.user.email ?? ''} bukan akun pemilik. Akses editor hanya tersedia untuk pemilik Narra Story.`,
+          `Masuk sebagai Pembaca (${cred.user.displayName || cred.user.email || 'Pengunjung'}). Anda dapat mengakses Galeri dan menyukai cerita.`,
         );
       }
     } catch {
       setAuthNotice('Gagal masuk dengan Google. Pastikan popup tidak diblokir peramban.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthBusy(true);
+    setAuthNotice(null);
+    setShowPublishModal(false);
+    try {
+      await signOutUser();
+      if (!readerNovel) {
+        setActiveView('gallery');
+      }
+    } catch {
+      setAuthNotice('Gagal keluar dari akun. Silakan coba lagi.');
     } finally {
       setAuthBusy(false);
     }
@@ -283,64 +310,84 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
-          <div className="shrink-0">
+          {/* Zone 3: Primary Action & Account Sign-in / Sign-out */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {isOwner ? (
-              activeView === 'play' && readerNovel ? (
+              <>
+                {activeView === 'play' && readerNovel ? (
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('script')}
+                    className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-white/10 hover:bg-white/16 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Buka Studio</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowPublishModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 shadow-sm"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Publikasikan</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => handleNavigate('script')}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/16 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                  disabled={authBusy}
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/15 disabled:opacity-60 text-xs sm:text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                  title={`Keluar dari akun ${user?.email ?? 'pemilik'}`}
                 >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Buka Studio</span>
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Keluar</span>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowPublishModal(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 shadow-sm"
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span>Publikasikan</span>
-                </button>
-              )
+              </>
             ) : user ? (
-              <button
-                type="button"
-                onClick={() => void signOutUser()}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/8 hover:bg-white/14 text-xs sm:text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Keluar</span>
-              </button>
+              <>
+                <span className="hidden sm:inline text-xs text-slate-400 truncate max-w-[170px]">
+                  {user.displayName || user.email} · Pembaca
+                </span>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/8 hover:bg-white/15 disabled:opacity-60 text-xs sm:text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                  title={`Keluar dari akun ${user.email ?? 'pembaca'}`}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Keluar</span>
+                </button>
+              </>
             ) : (
               <button
                 type="button"
                 disabled={authBusy}
-                onClick={() => void handleOwnerLogin()}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/16 disabled:opacity-60 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                onClick={() => void handleLogin()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/16 disabled:opacity-60 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>{authBusy ? 'Masuk...' : 'Masuk Pemilik'}</span>
+                <span>{authBusy ? 'Masuk...' : 'Masuk'}</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* Subtle notice if signed in with a non-owner account */}
+      {/* Subtle role / auth notice bar */}
       {authNotice && (
         <div className="bg-[#151A23] border-b border-white/8">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs text-amber-200">
-            <span className="inline-flex items-center gap-2">
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>{authNotice}</span>
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs text-slate-200">
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <BookOpen className="w-3.5 h-3.5 text-[#E8B86D] shrink-0" />
+              <span className="truncate sm:whitespace-normal">{authNotice}</span>
             </span>
             <button
               type="button"
               onClick={() => setAuthNotice(null)}
-              className="text-slate-400 hover:text-white whitespace-nowrap"
+              className="text-slate-400 hover:text-white whitespace-nowrap shrink-0"
             >
               Tutup
             </button>

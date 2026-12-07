@@ -626,7 +626,40 @@ export async function hasUserLikedNovel(novelId: string, uid: string): Promise<b
   }
 }
 
-export async function toggleNovelLike(novelId: string, currentlyLiked: boolean): Promise<boolean> {
+/**
+ * Checks which of the provided novel IDs the signed-in user has already liked.
+ * Uses single-document getDoc calls per novel (respecting allow list: false on /likes).
+ */
+export async function fetchUserLikedNovelIds(
+  novelIds: string[],
+  uid: string,
+): Promise<Set<string>> {
+  const uniqueIds = Array.from(new Set(novelIds)).slice(0, 24);
+  if (uniqueIds.length === 0) return new Set();
+
+  const results = await Promise.all(
+    uniqueIds.map(async (novelId) => {
+      try {
+        const snap = await getDoc(doc(db, 'novels', novelId, 'likes', uid));
+        return snap.exists() ? novelId : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return new Set(results.filter((id): id is string => Boolean(id)));
+}
+
+export interface ToggleLikeResult {
+  liked: boolean;
+  delta: -1 | 0 | 1;
+}
+
+export async function toggleNovelLike(
+  novelId: string,
+  expectedCurrentlyLiked?: boolean,
+): Promise<ToggleLikeResult> {
   const user = auth.currentUser;
   if (!user) {
     throw new Error('Silakan masuk dengan Google untuk menyukai novel.');
@@ -637,12 +670,23 @@ export async function toggleNovelLike(novelId: string, currentlyLiked: boolean):
   const likeRef = doc(db, 'novels', novelId, 'likes', user.uid);
 
   try {
+    const existingSnap = await getDoc(likeRef);
+    const alreadyLiked = existingSnap.exists();
+
+    // If user just signed in to like a story they had already liked previously, keep it liked cleanly
+    if (expectedCurrentlyLiked === false && alreadyLiked) {
+      return { liked: true, delta: 0 };
+    }
+    if (expectedCurrentlyLiked === true && !alreadyLiked) {
+      return { liked: false, delta: 0 };
+    }
+
     const batch = writeBatch(db);
-    if (currentlyLiked) {
+    if (alreadyLiked) {
       batch.delete(likeRef);
       batch.update(novelRef, { likesCount: increment(-1) });
       await batch.commit();
-      return false;
+      return { liked: false, delta: -1 };
     } else {
       batch.set(likeRef, {
         userId: user.uid,
@@ -651,7 +695,7 @@ export async function toggleNovelLike(novelId: string, currentlyLiked: boolean):
       });
       batch.update(novelRef, { likesCount: increment(1) });
       await batch.commit();
-      return true;
+      return { liked: true, delta: 1 };
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, likePath);

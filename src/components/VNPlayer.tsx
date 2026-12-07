@@ -463,11 +463,16 @@ export function VNPlayer({
       if (!currentUser) {
         await signInWithGoogle();
       }
-      const nextLiked = await toggleNovelLike(publishedSummary.id, liked);
-      setLiked(nextLiked);
-      setLikesCount((c) => Math.max(0, c + (nextLiked ? 1 : -1)));
+      const res = await toggleNovelLike(publishedSummary.id, liked);
+      setLiked(res.liked);
+      if (res.delta !== 0) {
+        setLikesCount((c) => Math.max(0, c + res.delta));
+      }
+      if (res.liked && res.delta > 0) {
+        notify('Terima kasih telah menyukai cerita ini');
+      }
     } catch {
-      notify('Masuk dengan Google untuk memberi suka.');
+      notify('Masuk dengan Google (sebagai Pembaca) untuk memberi suka.');
     } finally {
       setLikeBusy(false);
     }
@@ -521,14 +526,20 @@ export function VNPlayer({
             <button
               type="button"
               disabled={likeBusy}
+              aria-pressed={liked}
               onClick={() => void handleToggleLike()}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-all duration-150 whitespace-nowrap disabled:opacity-60 active:scale-95 ${
                 liked
-                  ? 'bg-[#DC4C3E] text-white'
-                  : 'bg-white/8 text-slate-200 hover:bg-white/14'
+                  ? 'bg-rose-500/18 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
+                  : 'bg-white/8 border-transparent text-slate-200 hover:bg-white/14 hover:text-rose-300'
               }`}
+              title={liked ? 'Batalkan suka' : 'Sukai cerita ini'}
             >
-              <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
+              <Heart
+                className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                  liked ? 'fill-rose-500 text-rose-500 scale-110' : ''
+                }`}
+              />
               <span className="font-mono tabular-nums">{likesCount}</span>
               <span>{liked ? 'Disukai' : 'Suka'}</span>
             </button>
@@ -692,6 +703,27 @@ export function VNPlayer({
                   : ' Kamu dapat mengulangi cerita untuk menjelajahi cabang pilihan lainnya.'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                {publishedSummary && (
+                  <button
+                    type="button"
+                    disabled={likeBusy}
+                    aria-pressed={liked}
+                    onClick={() => void handleToggleLike()}
+                    className={`inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-lg border text-sm font-medium transition-all duration-150 whitespace-nowrap disabled:opacity-60 active:scale-95 ${
+                      liked
+                        ? 'bg-rose-500/18 border-rose-500/45 text-rose-300 hover:bg-rose-500/25'
+                        : 'bg-white/10 border-white/15 hover:bg-white/15 text-white hover:text-rose-300'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-4 h-4 ${liked ? 'fill-rose-500 text-rose-500' : ''}`}
+                    />
+                    <span>{liked ? 'Disukai' : 'Sukai Cerita'}</span>
+                    <span className="font-mono tabular-nums text-xs opacity-90">
+                      {likesCount}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => startNewGame()}

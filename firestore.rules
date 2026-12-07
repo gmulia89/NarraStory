@@ -68,7 +68,6 @@ service cloud.firestore {
           'id', 'ownerId', 'authorName', 'title', 'subtitle', 'coverImageUrl',
           'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
           'characterCount', 'characters', 'backgrounds', 'likesCount',
-          'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey',
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
@@ -94,10 +93,10 @@ service cloud.firestore {
         && isValidMapList(data.characters, 20)
         && isValidMapList(data.backgrounds, 20)
         && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 10000000
-        && data.visitCount is int && data.visitCount >= 0 && data.visitCount <= 10000000
-        && data.readCount is int && data.readCount >= 0 && data.readCount <= 10000000
-        && isValidOptionalVisitKey(data.lastVisitKey)
-        && isValidOptionalReadKey(data.lastReadKey)
+        && (!('visitCount' in data) || (data.visitCount is int && data.visitCount >= 0 && data.visitCount <= 10000000))
+        && (!('readCount' in data) || (data.readCount is int && data.readCount >= 0 && data.readCount <= 10000000))
+        && (!('lastVisitKey' in data) || isValidOptionalVisitKey(data.lastVisitKey))
+        && (!('lastReadKey' in data) || isValidOptionalReadKey(data.lastReadKey))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
