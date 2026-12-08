@@ -27,7 +27,61 @@ export type SceneTransition = 'fade' | 'cut' | 'flash';
 
 export type BackgroundFilter = 'none' | 'warm' | 'night' | 'rain' | 'sepia';
 
-export type StageEffect = 'none' | 'shake' | 'dim';
+export type StageEffect =
+  | 'none'
+  | 'bokeh'
+  | 'sparkles'
+  | 'petals'
+  | 'rain'
+  | 'vignette'
+  | 'flash'
+  | 'heartbeat'
+  | 'shake'
+  | 'dim';
+
+export const STAGE_EFFECTS: { value: StageEffect; label: string }[] = [
+  { value: 'none', label: 'Normal' },
+  { value: 'bokeh', label: 'Light Bokeh' },
+  { value: 'sparkles', label: 'Kilau Cahaya' },
+  { value: 'petals', label: 'Kelopak Melayang' },
+  { value: 'rain', label: 'Hujan Rintik' },
+  { value: 'vignette', label: 'Fokus Sinematik' },
+  { value: 'flash', label: 'Kilat / Memori' },
+  { value: 'heartbeat', label: 'Detak Jantung' },
+  { value: 'shake', label: 'Getar' },
+  { value: 'dim', label: 'Redup' },
+];
+
+export type DialogueSfx =
+  | 'none'
+  | 'heels'
+  | 'crowd'
+  | 'door_chime'
+  | 'door_knock'
+  | 'footsteps'
+  | 'glass_clink'
+  | 'paper_flip'
+  | 'phone_buzz'
+  | 'heartbeat'
+  | 'rain_thunder'
+  | 'dramatic_hit'
+  | 'sparkle_chime';
+
+export const DIALOGUE_SFX_OPTIONS: { value: DialogueSfx; label: string }[] = [
+  { value: 'none', label: 'Tanpa Efek Suara' },
+  { value: 'heels', label: 'Ketukan Heels' },
+  { value: 'crowd', label: 'Suara Keramaian' },
+  { value: 'door_chime', label: 'Lonceng Pintu Kafe' },
+  { value: 'door_knock', label: 'Ketukan Pintu Kayu' },
+  { value: 'footsteps', label: 'Langkah Kaki' },
+  { value: 'glass_clink', label: 'Dentingan Gelas' },
+  { value: 'paper_flip', label: 'Balik Berkas / Kertas' },
+  { value: 'phone_buzz', label: 'Notifikasi / Getar Ponsel' },
+  { value: 'heartbeat', label: 'Detak Jantung' },
+  { value: 'rain_thunder', label: 'Guntur & Hujan' },
+  { value: 'dramatic_hit', label: 'Dentuman Dramatis' },
+  { value: 'sparkle_chime', label: 'Kilau Romantis' },
+];
 
 export interface VNCharacter {
   id: string;
@@ -89,6 +143,9 @@ export interface VNDialogueLine {
   text: string;
   stageCharacters: VNStageCharacter[];
   effect: StageEffect;
+  featuredImageUrl?: string; // Optional large insert photo that leaves surrounding background visible
+  featuredImagePosition?: CharacterPosition;
+  soundEffect?: DialogueSfx;
 }
 
 export interface VNScene {

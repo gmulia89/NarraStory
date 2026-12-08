@@ -4,6 +4,8 @@ import {
   resolveCharacterImage,
   type BackgroundFilter,
   type CharacterExpression,
+  type CharacterPosition,
+  type StageEffect,
   type VNBackground,
   type VNCharacter,
   type VNChoice,
@@ -48,6 +50,228 @@ const EXPRESSION_META: Record<
   marah: { label: 'Marah', transformClass: '-translate-y-1 scale-[1.02]', filterClass: 'contrast-[1.08] saturate-[1.08]' },
   malu: { label: 'Malu', transformClass: 'translate-y-1', filterClass: 'brightness-[1.03] saturate-[1.06]' },
 };
+
+const BOKEH_ORBS = [
+  { left: '6%', top: '12%', size: 96, color: 'rgba(255, 212, 130, 0.45)', delay: '0s', dur: '8.2s' },
+  { left: '18%', top: '58%', size: 62, color: 'rgba(255, 236, 190, 0.38)', delay: '-2.1s', dur: '7.1s' },
+  { left: '28%', top: '18%', size: 124, color: 'rgba(232, 184, 109, 0.3)', delay: '-4.4s', dur: '9.4s' },
+  { left: '42%', top: '42%', size: 48, color: 'rgba(255, 245, 220, 0.46)', delay: '-1.3s', dur: '6.5s' },
+  { left: '54%', top: '10%', size: 84, color: 'rgba(255, 196, 150, 0.36)', delay: '-3.5s', dur: '8.6s' },
+  { left: '66%', top: '52%', size: 110, color: 'rgba(232, 184, 109, 0.28)', delay: '-5.2s', dur: '9.0s' },
+  { left: '76%', top: '20%', size: 54, color: 'rgba(255, 240, 200, 0.48)', delay: '-0.8s', dur: '6.8s' },
+  { left: '86%', top: '40%', size: 92, color: 'rgba(255, 204, 145, 0.34)', delay: '-3.0s', dur: '7.8s' },
+  { left: '12%', top: '34%', size: 42, color: 'rgba(186, 224, 255, 0.32)', delay: '-6.0s', dur: '7.4s' },
+  { left: '60%', top: '30%', size: 38, color: 'rgba(255, 228, 170, 0.5)', delay: '-2.6s', dur: '6.2s' },
+  { left: '90%', top: '12%', size: 70, color: 'rgba(255, 190, 170, 0.3)', delay: '-4.8s', dur: '8.4s' },
+];
+
+const SPARKLE_MOTES = [
+  { left: '10%', top: '24%', size: 5, delay: '0s', dur: '3.6s' },
+  { left: '17%', top: '62%', size: 4, delay: '-1.4s', dur: '4.4s' },
+  { left: '25%', top: '36%', size: 6, delay: '-2.6s', dur: '3.8s' },
+  { left: '34%', top: '18%', size: 4, delay: '-0.7s', dur: '4.8s' },
+  { left: '43%', top: '54%', size: 5, delay: '-3.1s', dur: '4.1s' },
+  { left: '51%', top: '26%', size: 7, delay: '-1.9s', dur: '3.5s' },
+  { left: '59%', top: '66%', size: 4, delay: '-0.4s', dur: '4.6s' },
+  { left: '67%', top: '22%', size: 6, delay: '-2.9s', dur: '3.9s' },
+  { left: '74%', top: '48%', size: 5, delay: '-1.1s', dur: '4.3s' },
+  { left: '82%', top: '28%', size: 4, delay: '-3.4s', dur: '3.7s' },
+  { left: '89%', top: '58%', size: 6, delay: '-2.2s', dur: '4.5s' },
+  { left: '38%', top: '70%', size: 4, delay: '-1.7s', dur: '4.0s' },
+];
+
+const FALLING_PETALS = [
+  { left: '14%', delay: '0s', dur: '7.8s', size: 12 },
+  { left: '26%', delay: '-2.4s', dur: '8.9s', size: 10 },
+  { left: '38%', delay: '-5.1s', dur: '7.4s', size: 13 },
+  { left: '52%', delay: '-1.2s', dur: '9.2s', size: 11 },
+  { left: '64%', delay: '-3.8s', dur: '8.1s', size: 12 },
+  { left: '76%', delay: '-6.2s', dur: '7.6s', size: 10 },
+  { left: '88%', delay: '-0.7s', dur: '8.6s', size: 13 },
+  { left: '95%', delay: '-4.5s', dur: '9.5s', size: 11 },
+];
+
+function StageEffectOverlay({ effect, lineKey }: { effect: StageEffect; lineKey: string }) {
+  if (effect === 'none' || effect === 'shake' || effect === 'dim') return null;
+
+  if (effect === 'bokeh') {
+    return (
+      <div className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-tr from-amber-500/8 via-transparent to-rose-400/8 mix-blend-screen" />
+        {BOKEH_ORBS.map((orb, idx) => (
+          <span
+            key={idx}
+            className="absolute rounded-full mix-blend-screen animate-vn-bokeh"
+            style={{
+              left: orb.left,
+              top: orb.top,
+              width: `${orb.size}px`,
+              height: `${orb.size}px`,
+              background: `radial-gradient(circle, ${orb.color} 0%, rgba(255, 224, 160, 0.14) 55%, transparent 74%)`,
+              filter: 'blur(3px)',
+              animationDelay: orb.delay,
+              animationDuration: orb.dur,
+            }}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (effect === 'sparkles') {
+    return (
+      <div className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
+        {SPARKLE_MOTES.map((mote, idx) => (
+          <span
+            key={idx}
+            className="absolute rounded-full animate-vn-sparkle"
+            style={{
+              left: mote.left,
+              top: mote.top,
+              width: `${mote.size}px`,
+              height: `${mote.size}px`,
+              backgroundColor: '#FFF4D2',
+              boxShadow: '0 0 12px 3px rgba(255, 224, 150, 0.75)',
+              animationDelay: mote.delay,
+              animationDuration: mote.dur,
+            }}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (effect === 'petals') {
+    return (
+      <div className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
+        {FALLING_PETALS.map((petal, idx) => (
+          <span
+            key={idx}
+            className="absolute -top-6 animate-vn-petal"
+            style={{
+              left: petal.left,
+              width: `${petal.size}px`,
+              height: `${Math.round(petal.size * 0.65)}px`,
+              borderRadius: '75% 15% 75% 15%',
+              background:
+                'linear-gradient(135deg, rgba(255, 206, 218, 0.9), rgba(244, 148, 174, 0.75))',
+              boxShadow: '0 2px 8px rgba(244, 148, 174, 0.35)',
+              animationDelay: petal.delay,
+              animationDuration: petal.dur,
+            }}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (effect === 'rain') {
+    return (
+      <div className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
+        <div className="absolute inset-0 bg-slate-900/20" />
+        <div
+          className="absolute inset-0 opacity-35 animate-vn-rain"
+          style={{
+            backgroundImage:
+              'repeating-linear-gradient(106deg, transparent, transparent 22px, rgba(196, 220, 255, 0.35) 22px, rgba(196, 220, 255, 0.35) 23.5px)',
+            backgroundSize: '160px 160px',
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (effect === 'vignette') {
+    return (
+      <div
+        className="pointer-events-none absolute inset-0 z-[15]"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, transparent 38%, rgba(4, 6, 10, 0.78) 100%)',
+        }}
+      />
+    );
+  }
+
+  if (effect === 'flash') {
+    return (
+      <div
+        key={`flash-${lineKey}`}
+        className="pointer-events-none absolute inset-0 z-[25] bg-gradient-to-b from-white via-[#FFF7E6] to-white animate-vn-flash"
+      />
+    );
+  }
+
+  if (effect === 'heartbeat') {
+    return (
+      <div
+        className="pointer-events-none absolute inset-0 z-[15] animate-vn-heartbeat"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, transparent 42%, rgba(168, 24, 42, 0.52) 100%)',
+        }}
+      />
+    );
+  }
+
+  return null;
+}
+
+function StageFeaturedPhoto({
+  url,
+  position = 'center',
+  compact,
+}: {
+  url: string;
+  position?: CharacterPosition;
+  compact?: boolean;
+}) {
+  const normalizedUrl = resolvePlayableImageUrl(url);
+  const [resolvedUrl, setResolvedUrl] = useState<string>(normalizedUrl);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setResolvedUrl(normalizedUrl);
+  }, [normalizedUrl]);
+
+  if (!resolvedUrl || failed) return null;
+
+  const positionClass =
+    position === 'left'
+      ? 'left-[4%] md:left-[6%] justify-start'
+      : position === 'right'
+        ? 'right-[4%] md:right-[6%] justify-end'
+        : 'left-1/2 -translate-x-1/2 justify-center';
+
+  const boxSizeClass = compact
+    ? 'top-[6%] h-[74%] md:h-[58%] max-w-[74%] md:max-w-[54%]'
+    : 'top-[6%] sm:top-[7%] h-[82%] md:h-[60%] max-w-[82%] sm:max-w-[70%] md:max-w-[56%]';
+
+  return (
+    <div
+      key={`${resolvedUrl}-${position}`}
+      className={`pointer-events-none absolute z-[18] flex items-center animate-vn-photo ${positionClass} ${boxSizeClass}`}
+    >
+      <div className="relative h-full max-w-full rounded-xl overflow-hidden border border-white/25 bg-[#0A0D12]/65 backdrop-blur-xs p-1.5 shadow-[0_22px_54px_rgba(0,0,0,0.75)] flex items-center justify-center">
+        <img
+          src={resolvedUrl}
+          alt="Foto sisipan panggung"
+          referrerPolicy="no-referrer"
+          onError={() => {
+            const fallback = getGoogleDriveFallbackUrl(resolvedUrl);
+            if (fallback && resolvedUrl !== fallback) {
+              setResolvedUrl(fallback);
+            } else {
+              setFailed(true);
+            }
+          }}
+          className="max-h-full max-w-full w-auto h-full object-contain rounded-lg"
+        />
+      </div>
+    </div>
+  );
+}
 
 interface StageSpriteProps {
   stageChar: VNStageCharacter;
@@ -266,6 +490,24 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
     onTypingStateChange?.(isTyping);
   }, [isTyping, onTypingStateChange]);
 
+  // Play optional opening dialogue sound effect on line transition (full player mode)
+  useEffect(() => {
+    if (compact || !soundEnabled) return;
+    const sfx = line?.soundEffect;
+    if (sfx && sfx !== 'none') {
+      vnSound.playDialogueSfx(sfx);
+    } else {
+      vnSound.stopDialogueSfx();
+    }
+  }, [line?.id, line?.soundEffect, soundEnabled, compact]);
+
+  // Ensure any lingering ambient SFX stops cleanly when leaving stage
+  useEffect(() => {
+    return () => {
+      vnSound.stopDialogueSfx();
+    };
+  }, []);
+
   // Typewriter loop
   useEffect(() => {
     if (textSpeed === 'instant' || revealedCount >= fullText.length) return;
@@ -402,6 +644,20 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
               />
             );
           })}
+
+        {/* Large Featured Photo Insert (leaves surrounding background visible) */}
+        {line?.featuredImageUrl?.trim() && (
+          <StageFeaturedPhoto
+            url={line.featuredImageUrl}
+            position={line.featuredImagePosition ?? 'center'}
+            compact={compact}
+          />
+        )}
+
+        {/* Cinematic Stage Effects Overlay (Bokeh, Sparkles, Petals, Rain, Vignette, Flash, Heartbeat) */}
+        {line && (
+          <StageEffectOverlay effect={line.effect ?? 'none'} lineKey={line.id} />
+        )}
 
         {/* Empty Scene Prompt */}
         {!hideUi && !line && (

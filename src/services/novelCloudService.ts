@@ -17,10 +17,15 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CHARACTER_EXPRESSIONS,
+  DIALOGUE_SFX_OPTIONS,
+  STAGE_EFFECTS,
   countCoverCharacters,
   type BackgroundFilter,
   type CharacterExpression,
+  type CharacterPosition,
+  type DialogueSfx,
   type SceneTransition,
+  type StageEffect,
   type VNBackground,
   type VNCharacter,
   type VNProject,
@@ -94,6 +99,9 @@ const VALID_VISIT_KEY_REGEX = /^v_[a-f0-9]{20}_[0-9]{8}$/;
 const VALID_READ_KEY_REGEX = /^r_[a-f0-9]{20}$/;
 const VALID_FILTERS: BackgroundFilter[] = ['none', 'warm', 'night', 'rain', 'sepia'];
 const VALID_TRANSITIONS: SceneTransition[] = ['fade', 'cut', 'flash'];
+const VALID_STAGE_EFFECTS: StageEffect[] = STAGE_EFFECTS.map((e) => e.value);
+const VALID_DIALOGUE_SFX: DialogueSfx[] = DIALOGUE_SFX_OPTIONS.map((s) => s.value);
+const VALID_POSITIONS: CharacterPosition[] = ['left', 'center', 'right'];
 
 let cachedVisitorKey: VisitorKeyInfo | null = null;
 let visitorKeyPromise: Promise<VisitorKeyInfo | null> | null = null;
@@ -400,6 +408,42 @@ export async function publishNovelProject(
 
     const batch = writeBatch(db);
 
+    const sanitizeSceneLines = (sc: VNScene) =>
+      sc.lines.slice(0, 100).map((ln, li) => {
+        const featuredImgRes = ln.featuredImageUrl?.trim()
+          ? sanitizeImageUrl(ln.featuredImageUrl, '')
+          : { url: '', replaced: false };
+        if (featuredImgRes.replaced) replacedLocalImages++;
+        const safeEffect: StageEffect = VALID_STAGE_EFFECTS.includes(ln.effect)
+          ? ln.effect
+          : 'none';
+        const safePosition: CharacterPosition =
+          ln.featuredImagePosition && VALID_POSITIONS.includes(ln.featuredImagePosition)
+            ? ln.featuredImagePosition
+            : 'center';
+        const safeSfx: DialogueSfx =
+          ln.soundEffect && VALID_DIALOGUE_SFX.includes(ln.soundEffect)
+            ? ln.soundEffect
+            : 'none';
+
+        return {
+          id: sanitizeId(ln.id, `line-${li + 1}`),
+          speakerId: ln.speakerId ? sanitizeId(ln.speakerId, 'char') : null,
+          speakerAlias: clampString(ln.speakerAlias, 60),
+          text: clampString(ln.text, 1200),
+          stageCharacters: (ln.stageCharacters ?? []).slice(0, 5).map((stc) => ({
+            characterId: sanitizeId(stc.characterId, 'char'),
+            position: VALID_POSITIONS.includes(stc.position) ? stc.position : 'center',
+            expression: stc.expression,
+            flipX: Boolean(stc.flipX),
+          })),
+          effect: safeEffect,
+          featuredImageUrl: featuredImgRes.url,
+          featuredImagePosition: safePosition,
+          soundEffect: safeSfx,
+        };
+      });
+
     if (isUpdate && existingData) {
       batch.update(novelRef, {
         authorName: clampString(options.authorName, 80, user.displayName || 'Penulis'),
@@ -447,19 +491,7 @@ export async function publishNovelProject(
             ? sc.backgroundFilter
             : 'none',
           transition: VALID_TRANSITIONS.includes(sc.transition) ? sc.transition : 'fade',
-          lines: sc.lines.slice(0, 100).map((ln, li) => ({
-            id: sanitizeId(ln.id, `line-${li + 1}`),
-            speakerId: ln.speakerId ? sanitizeId(ln.speakerId, 'char') : null,
-            speakerAlias: clampString(ln.speakerAlias, 60),
-            text: clampString(ln.text, 1200),
-            stageCharacters: (ln.stageCharacters ?? []).slice(0, 5).map((stc) => ({
-              characterId: sanitizeId(stc.characterId, 'char'),
-              position: stc.position,
-              expression: stc.expression,
-              flipX: Boolean(stc.flipX),
-            })),
-            effect: ln.effect || 'none',
-          })),
+          lines: sanitizeSceneLines(sc),
           choices: sc.choices.slice(0, 8).map((ch, ci) => ({
             id: sanitizeId(ch.id, `choice-${ci + 1}`),
             label: clampString(ch.label, 180, `Pilihan ${ci + 1}`),
@@ -525,19 +557,7 @@ export async function publishNovelProject(
             ? sc.backgroundFilter
             : 'none',
           transition: VALID_TRANSITIONS.includes(sc.transition) ? sc.transition : 'fade',
-          lines: sc.lines.slice(0, 100).map((ln, li) => ({
-            id: sanitizeId(ln.id, `line-${li + 1}`),
-            speakerId: ln.speakerId ? sanitizeId(ln.speakerId, 'char') : null,
-            speakerAlias: clampString(ln.speakerAlias, 60),
-            text: clampString(ln.text, 1200),
-            stageCharacters: (ln.stageCharacters ?? []).slice(0, 5).map((stc) => ({
-              characterId: sanitizeId(stc.characterId, 'char'),
-              position: stc.position,
-              expression: stc.expression,
-              flipX: Boolean(stc.flipX),
-            })),
-            effect: ln.effect || 'none',
-          })),
+          lines: sanitizeSceneLines(sc),
           choices: sc.choices.slice(0, 8).map((ch, ci) => ({
             id: sanitizeId(ch.id, `choice-${ci + 1}`),
             label: clampString(ch.label, 180, `Pilihan ${ci + 1}`),

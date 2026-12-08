@@ -9,6 +9,7 @@ import {
   FlipHorizontal2,
   GitBranch,
   Globe,
+  Image,
   Loader2,
   Music,
   Pause,
@@ -20,15 +21,20 @@ import {
   Upload,
   UserPlus,
   Video,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
   CHARACTER_EXPRESSIONS,
+  DIALOGUE_SFX_OPTIONS,
+  STAGE_EFFECTS,
   countCoverCharacters,
+  isCharacterCountedInCover,
   resolveCharacterImage,
   type BackgroundFilter,
   type CharacterExpression,
   type CharacterPosition,
+  type DialogueSfx,
   type StageEffect,
   type VNChoice,
   type VNDialogueLine,
@@ -42,7 +48,9 @@ import {
   diagnoseAudioFailure,
   getAudioPlaybackCandidates,
   normalizeAudioUrl,
+  normalizeImageUrl,
 } from '../utils/imageUrl';
+import { vnSound } from '../utils/soundFx';
 import {
   extractYouTubeVideoId,
   getYouTubeCanonicalUrl,
@@ -91,12 +99,6 @@ const FILTERS: { value: BackgroundFilter; label: string }[] = [
   { value: 'sepia', label: 'Sepia' },
 ];
 
-const EFFECTS: { value: StageEffect; label: string }[] = [
-  { value: 'none', label: 'Normal' },
-  { value: 'shake', label: 'Getar' },
-  { value: 'dim', label: 'Redup' },
-];
-
 export function ScriptStudio({
   project,
   projects,
@@ -125,6 +127,7 @@ export function ScriptStudio({
   const [importError, setImportError] = useState<string | null>(null);
   const [previewCoverYoutube, setPreviewCoverYoutube] = useState<boolean>(false);
   const [musicGdriveNotice, setMusicGdriveNotice] = useState<string | null>(null);
+  const [featuredPhotoGdriveNotice, setFeaturedPhotoGdriveNotice] = useState<string | null>(null);
   const [previewMusicPlaying, setPreviewMusicPlaying] = useState<boolean>(false);
   const [previewMusicLoading, setPreviewMusicLoading] = useState<boolean>(false);
   const [previewMusicError, setPreviewMusicError] = useState<string | null>(null);
@@ -156,6 +159,10 @@ export function ScriptStudio({
   }, [activeScene?.id]);
 
   useEffect(() => {
+    setFeaturedPhotoGdriveNotice(null);
+  }, [activeScene?.id, selectedLineIndex]);
+
+  useEffect(() => {
     setPreviewCoverYoutube(false);
   }, [showProjectSettings, project.id, project.coverVideoUrl]);
 
@@ -163,6 +170,7 @@ export function ScriptStudio({
     return () => {
       previewSessionRef.current += 1;
       disposePreviewAudio();
+      vnSound.stopDialogueSfx();
     };
   }, []);
 
@@ -715,6 +723,27 @@ export function ScriptStudio({
                       <p className="text-xs text-slate-300 line-clamp-2 mt-0.5 leading-snug">
                         {ln.text || '(Kosong)'}
                       </p>
+                      {(ln.effect !== 'none' ||
+                        Boolean(ln.featuredImageUrl?.trim()) ||
+                        (ln.soundEffect && ln.soundEffect !== 'none')) && (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[10px] text-slate-400">
+                          {ln.effect !== 'none' && (
+                            <span>
+                              {STAGE_EFFECTS.find((ef) => ef.value === ln.effect)?.label ?? ln.effect}
+                            </span>
+                          )}
+                          {ln.featuredImageUrl?.trim() && (
+                            <span className="text-[#E8B86D]">· Foto</span>
+                          )}
+                          {ln.soundEffect && ln.soundEffect !== 'none' && (
+                            <span className="text-sky-300">
+                              ·{' '}
+                              {DIALOGUE_SFX_OPTIONS.find((s) => s.value === ln.soundEffect)?.label ??
+                                'SFX'}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </button>
 
                     {isSelected && (
@@ -845,8 +874,8 @@ export function ScriptStudio({
                 </button>
               </div>
 
-              {/* Speaker & Effect Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* Speaker, Alias, Stage Effect & Opening SFX */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-slate-400 mb-1.5">Pembicara</label>
                   <select
@@ -909,12 +938,52 @@ export function ScriptStudio({
                     }
                     className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                   >
-                    {EFFECTS.map((ef) => (
+                    {STAGE_EFFECTS.map((ef) => (
                       <option key={ef.value} value={ef.value}>
                         {ef.label}
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">
+                    Suara Pembuka Dialog (SFX)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={activeLine.soundEffect ?? 'none'}
+                      onChange={(e) => {
+                        const nextSfx = e.target.value as DialogueSfx;
+                        updateActiveLine((line) => ({
+                          ...line,
+                          soundEffect: nextSfx,
+                        }));
+                        if (nextSfx === 'none') {
+                          vnSound.stopDialogueSfx();
+                        } else {
+                          vnSound.playDialogueSfx(nextSfx, true);
+                        }
+                      }}
+                      className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                    >
+                      {DIALOGUE_SFX_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!activeLine.soundEffect || activeLine.soundEffect === 'none'}
+                      onClick={() => vnSound.playDialogueSfx(activeLine.soundEffect, true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
+                      title="Dengar pratinjau suara pembuka dialog"
+                    >
+                      <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                      <span>Tes</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1090,6 +1159,150 @@ export function ScriptStudio({
                     })}
                   </div>
                 )}
+              </div>
+
+              {/* Featured Photo Insert on Stage */}
+              <div className="pt-4 border-t border-white/8 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Image className="w-3.5 h-3.5 text-[#E8B86D]" />
+                    <span className="text-xs font-semibold text-slate-300">
+                      Foto Sisipan di Panggung (Opsional)
+                    </span>
+                  </div>
+                  {activeLine.featuredImageUrl?.trim() ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeaturedPhotoGdriveNotice(null);
+                        updateActiveLine((line) => ({
+                          ...line,
+                          featuredImageUrl: '',
+                        }));
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Hapus Foto</span>
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      Rasio besar, tetap menyisakan latar belakang
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <input
+                    type="text"
+                    value={activeLine.featuredImageUrl ?? ''}
+                    onChange={(e) => {
+                      const res = normalizeImageUrl(e.target.value);
+                      setFeaturedPhotoGdriveNotice(
+                        res.convertedFromGDrive
+                          ? 'Tautan Google Drive otomatis dikonversi agar tampil langsung di panggung.'
+                          : null,
+                      );
+                      updateActiveLine((line) => ({
+                        ...line,
+                        featuredImageUrl: res.url,
+                        featuredImagePosition: line.featuredImagePosition ?? 'center',
+                      }));
+                    }}
+                    placeholder="Tempel URL foto (https://... atau link Google Drive publik)"
+                    className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                  />
+
+                  <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10 shrink-0 self-start sm:self-auto">
+                    {POSITIONS.map((pos) => {
+                      const activePos = activeLine.featuredImagePosition ?? 'center';
+                      return (
+                        <button
+                          key={pos.value}
+                          type="button"
+                          onClick={() =>
+                            updateActiveLine((line) => ({
+                              ...line,
+                              featuredImagePosition: pos.value,
+                            }))
+                          }
+                          className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                            activePos === pos.value
+                              ? 'bg-white/15 text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {pos.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {featuredPhotoGdriveNotice && (
+                  <p className="text-[11px] text-emerald-400">{featuredPhotoGdriveNotice}</p>
+                )}
+
+                {(() => {
+                  const quickAssets: { id: string; label: string; url: string; tag: string }[] = [
+                    ...project.characters
+                      .filter((c) => !isCharacterCountedInCover(c) && Boolean(c.imageUrl?.trim()))
+                      .map((c) => ({
+                        id: `char-special-${c.id}`,
+                        label: c.name,
+                        url: c.imageUrl,
+                        tag: 'Khusus',
+                      })),
+                    ...project.backgrounds
+                      .filter((b) => Boolean(b.imageUrl?.trim()))
+                      .map((b) => ({
+                        id: `bg-${b.id}`,
+                        label: b.name,
+                        url: b.imageUrl,
+                        tag: 'Latar',
+                      })),
+                  ];
+                  if (quickAssets.length === 0) return null;
+                  return (
+                    <div className="space-y-1.5">
+                      <span className="block text-[11px] text-slate-500">
+                        Pilih cepat dari gambar proyek:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {quickAssets.slice(0, 8).map((asset) => {
+                          const isChosen = activeLine.featuredImageUrl?.trim() === asset.url.trim();
+                          return (
+                            <button
+                              key={asset.id}
+                              type="button"
+                              onClick={() => {
+                                setFeaturedPhotoGdriveNotice(null);
+                                updateActiveLine((line) => ({
+                                  ...line,
+                                  featuredImageUrl: isChosen ? '' : asset.url,
+                                  featuredImagePosition: line.featuredImagePosition ?? 'center',
+                                }));
+                              }}
+                              className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors max-w-[180px] ${
+                                isChosen
+                                  ? 'bg-[#E8B86D]/18 border-[#E8B86D]/50 text-white'
+                                  : 'bg-[#0E1117] border-white/8 text-slate-300 hover:border-white/20 hover:text-white'
+                              }`}
+                            >
+                              <img
+                                src={asset.url}
+                                alt={asset.label}
+                                referrerPolicy="no-referrer"
+                                className="w-5 h-5 rounded object-cover shrink-0 bg-black/40"
+                              />
+                              <span className="truncate">{asset.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
