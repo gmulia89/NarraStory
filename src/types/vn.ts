@@ -169,6 +169,7 @@ export interface VNProject {
   author: string;
   coverBackgroundId: string;
   coverVideoUrl?: string;
+  wattpadUrl?: string;
   startSceneId: string;
   characters: VNCharacter[];
   backgrounds: VNBackground[];

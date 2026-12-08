@@ -22,6 +22,7 @@ import {
   type PublishVisibility,
 } from '../services/novelCloudService';
 import { extractYouTubeVideoId } from '../utils/youtube';
+import { getSafeWattpadUrl } from '../utils/wattpad';
 
 interface PublishModalProps {
   project: VNProject;
@@ -171,6 +172,7 @@ export function PublishModal({
               {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
               {project.backgrounds.length} latar
               {extractYouTubeVideoId(project.coverVideoUrl) ? ' · Video YouTube' : ''}
+              {getSafeWattpadUrl(project.wattpadUrl) ? ' · Wattpad' : ''}
             </p>
           </div>
 

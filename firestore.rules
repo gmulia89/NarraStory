@@ -72,7 +72,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'authorName', 'title', 'subtitle', 'coverImageUrl',
-          'coverVideoUrl', 'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
+          'coverVideoUrl', 'wattpadUrl', 'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
           'characterCount', 'characters', 'backgrounds', 'likesCount',
           'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey',
           'createdAt', 'updatedAt'
@@ -86,6 +86,7 @@ service cloud.firestore {
         && isBoundedString(data.subtitle, 0, 300)
         && isBoundedString(data.coverImageUrl, 0, 600)
         && (!('coverVideoUrl' in data) || isBoundedString(data.coverVideoUrl, 0, 600))
+        && (!('wattpadUrl' in data) || isBoundedString(data.wattpadUrl, 0, 600))
         && isValidOptionalId(data.coverBackgroundId)
         && isValidId(data.startSceneId)
         && data.status in ['published', 'unlisted']
@@ -203,7 +204,7 @@ service cloud.firestore {
             && existing().ownerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'authorName', 'title', 'subtitle', 'coverImageUrl', 'coverVideoUrl',
-              'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
+              'wattpadUrl', 'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
               'characterCount', 'characters', 'backgrounds', 'updatedAt',
               'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey'
             ])

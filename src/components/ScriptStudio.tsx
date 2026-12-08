@@ -3,8 +3,10 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  BookOpen,
   Copy,
   Download,
+  ExternalLink,
   FilePlus2,
   FlipHorizontal2,
   GitBranch,
@@ -57,6 +59,7 @@ import {
   getYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
 } from '../utils/youtube';
+import { getSafeWattpadUrl, normalizeWattpadUrl } from '../utils/wattpad';
 
 const READY_AUDIO_TRACKS = [
   {
@@ -572,6 +575,7 @@ export function ScriptStudio({
                   {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
                   {project.backgrounds.length} latar
                   {extractYouTubeVideoId(project.coverVideoUrl) ? ' · Video YT' : ''}
+                  {getSafeWattpadUrl(project.wattpadUrl) ? ' · Wattpad' : ''}
                 </p>
               </div>
               <button
@@ -1880,6 +1884,86 @@ export function ScriptStudio({
                     ) : (
                       <p className="text-[11px] text-slate-400 leading-relaxed">
                         Pembaca di Galeri dan Layar Judul dapat memilih memutar video YouTube ini atau langsung mulai membaca cerita.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Wattpad Original Story Link (Optional) */}
+              {(() => {
+                const rawWattpad = project.wattpadUrl ?? '';
+                const trimmedWattpad = rawWattpad.trim();
+                const parsedWattpad = normalizeWattpadUrl(trimmedWattpad);
+                const hasInvalidWattpad = trimmedWattpad.length > 0 && !parsedWattpad.isValid;
+                return (
+                  <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="wattpad-url-input"
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-[#FF6122]" />
+                        <span>Tautan Cerita Wattpad (Opsional)</span>
+                      </label>
+                      {trimmedWattpad && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProject((prev) => ({ ...prev, wattpadUrl: undefined }))
+                          }
+                          className="text-[11px] text-slate-400 hover:text-red-400 transition-colors"
+                        >
+                          Hapus Tautan
+                        </button>
+                      )}
+                    </div>
+
+                    <input
+                      id="wattpad-url-input"
+                      type="url"
+                      value={rawWattpad}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          wattpadUrl: val || undefined,
+                        }));
+                      }}
+                      onBlur={() => {
+                        const res = normalizeWattpadUrl(project.wattpadUrl);
+                        if (res.isValid && res.url !== project.wattpadUrl) {
+                          onUpdateProject((prev) => ({ ...prev, wattpadUrl: res.url }));
+                        }
+                      }}
+                      placeholder="https://www.wattpad.com/story/... atau https://my.w.tt/..."
+                      className="w-full rounded-lg bg-[#151A23] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#FF6122]"
+                    />
+
+                    {hasInvalidWattpad ? (
+                      <p className="text-[11px] text-amber-300 leading-relaxed">
+                        Gunakan tautan https:// yang valid (contoh: https://www.wattpad.com/story/...).
+                      </p>
+                    ) : parsedWattpad.isValid ? (
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[#73C29B]">
+                          {parsedWattpad.isWattpadDomain
+                            ? 'Tautan Wattpad valid · Tombol akan muncul di Galeri, Layar Judul, & Splash Akhir Babak'
+                            : 'Tautan eksternal valid · Tombol akan muncul di Galeri, Layar Judul, & Splash Akhir Babak'}
+                        </span>
+                        <a
+                          href={parsedWattpad.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#FF8552] hover:text-white underline underline-offset-2 shrink-0"
+                        >
+                          <span>Tes Buka</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Tambahkan tautan versi cerita aslimu di Wattpad agar pembaca bisa langsung membuka atau melanjutkan baca di Wattpad saat babak visual novel berakhir.
                       </p>
                     )}
                   </div>

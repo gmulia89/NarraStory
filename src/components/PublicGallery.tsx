@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   Globe,
   Heart,
   ListOrdered,
@@ -34,6 +35,7 @@ import {
   getYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
 } from '../utils/youtube';
+import { getSafeWattpadUrl } from '../utils/wattpad';
 
 interface PublicGalleryProps {
   user: User | null;
@@ -315,6 +317,7 @@ export function PublicGallery({
             const reads = novel.readCount ?? 0;
             const likes = novel.likesCount ?? 0;
             const youtubeId = extractYouTubeVideoId(novel.coverVideoUrl);
+            const wattpadUrl = getSafeWattpadUrl(novel.wattpadUrl);
             const isPlayingVideo = Boolean(youtubeId && playingVideoNovelId === novel.id);
             const coverPosterUrl = novel.coverImageUrl
               ? resolvePlayableImageUrl(novel.coverImageUrl)
@@ -468,6 +471,19 @@ export function PublicGallery({
                           )}
                           <span>{copiedId === novel.id ? 'Tersalin' : 'Tautan'}</span>
                         </button>
+
+                        {wattpadUrl && (
+                          <a
+                            href={wattpadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FF6122]/16 hover:bg-[#FF6122]/28 border border-[#FF6122]/35 text-xs font-medium text-[#FF9B73] hover:text-white transition-colors whitespace-nowrap"
+                            title={`Baca versi Wattpad ${novel.title}`}
+                          >
+                            <span>Wattpad</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
                       </div>
 
                       {isOwner && (

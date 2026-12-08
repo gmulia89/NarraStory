@@ -34,6 +34,7 @@ import {
 import { BUILTIN_ASSETS } from '../data/starterProject';
 import { normalizeAudioUrl, normalizeImageUrl } from '../utils/imageUrl';
 import { extractYouTubeVideoId, getYouTubeCanonicalUrl } from '../utils/youtube';
+import { getSafeWattpadUrl } from '../utils/wattpad';
 
 export const OWNER_EMAIL = 'giri.muliawan@gmail.com';
 
@@ -55,6 +56,7 @@ export interface PublishedNovelSummary {
   subtitle: string;
   coverImageUrl: string;
   coverVideoUrl?: string;
+  wattpadUrl?: string;
   coverBackgroundId: string;
   startSceneId: string;
   status: PublishVisibility;
@@ -148,6 +150,10 @@ function sanitizeYouTubeCoverUrl(url: string | undefined | null): string {
   const videoId = extractYouTubeVideoId(url);
   if (!videoId) return '';
   return getYouTubeCanonicalUrl(videoId).slice(0, 600);
+}
+
+function sanitizeWattpadUrl(url: string | undefined | null): string {
+  return getSafeWattpadUrl(url).slice(0, 600);
 }
 
 export function buildShareUrl(novelId: string): string {
@@ -390,6 +396,7 @@ export async function publishNovelProject(
       : undefined) ?? sanitizedBgs[0];
   const coverImageUrl = coverBg?.imageUrl ?? '';
   const coverVideoUrl = sanitizeYouTubeCoverUrl(project.coverVideoUrl);
+  const wattpadUrl = sanitizeWattpadUrl(project.wattpadUrl);
 
   const novelId = options.existingNovelId
     ? sanitizeId(options.existingNovelId, 'novel')
@@ -457,6 +464,7 @@ export async function publishNovelProject(
         subtitle: clampString(project.subtitle, 300),
         coverImageUrl: coverImageUrl.slice(0, 600),
         coverVideoUrl,
+        wattpadUrl,
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
         status: options.status,
@@ -531,6 +539,7 @@ export async function publishNovelProject(
         subtitle: clampString(project.subtitle, 300),
         coverImageUrl: coverImageUrl.slice(0, 600),
         coverVideoUrl,
+        wattpadUrl,
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
         status: options.status,
@@ -697,6 +706,7 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
       author: summary.authorName,
       coverBackgroundId: summary.coverBackgroundId,
       coverVideoUrl: sanitizeYouTubeCoverUrl(summary.coverVideoUrl) || undefined,
+      wattpadUrl: sanitizeWattpadUrl(summary.wattpadUrl) || undefined,
       startSceneId: summary.startSceneId,
       characters: summary.characters ?? [],
       backgrounds: summary.backgrounds ?? [],

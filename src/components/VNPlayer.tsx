@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
@@ -53,6 +54,7 @@ import {
   getYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
 } from '../utils/youtube';
+import { getSafeWattpadUrl } from '../utils/wattpad';
 
 type PlayerState = 'TITLE_MENU' | 'PLAYING' | 'ENDING';
 
@@ -163,6 +165,11 @@ export function VNPlayer({
   const coverYoutubeId = useMemo(
     () => extractYouTubeVideoId(project.coverVideoUrl),
     [project.coverVideoUrl],
+  );
+
+  const wattpadUrl = useMemo(
+    () => getSafeWattpadUrl(project.wattpadUrl || publishedSummary?.wattpadUrl),
+    [project.wattpadUrl, publishedSummary?.wattpadUrl],
   );
 
   useEffect(() => {
@@ -774,6 +781,20 @@ export function VNPlayer({
               )}
               <span>{linkCopied ? 'Tautan Tersalin' : 'Bagikan Tautan'}</span>
             </button>
+
+            {wattpadUrl && (
+              <a
+                href={wattpadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#FF6122]/18 hover:bg-[#FF6122]/28 border border-[#FF6122]/40 text-xs font-semibold text-[#FF9B73] hover:text-white transition-colors whitespace-nowrap"
+                title="Buka versi novel asli di Wattpad"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Wattpad</span>
+                <ExternalLink className="w-3 h-3 opacity-80" />
+              </a>
+            )}
           </div>
         </div>
       )}
@@ -834,6 +855,18 @@ export function VNPlayer({
                     <Play className="w-3.5 h-3.5 fill-current" />
                     <span>Mulai Cerita</span>
                   </button>
+                  {wattpadUrl && (
+                    <a
+                      href={wattpadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FF6122] hover:bg-[#E8551B] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Baca di Wattpad</span>
+                      <ExternalLink className="w-3 h-3 opacity-90" />
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
@@ -949,6 +982,19 @@ export function VNPlayer({
                       <span>Daftar Simpanan</span>
                     </button>
                   )}
+
+                  {wattpadUrl && (
+                    <a
+                      href={wattpadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-[#FF6122]/90 hover:bg-[#FF6122] border border-[#FF8552]/40 text-white text-sm font-semibold transition-colors whitespace-nowrap shadow-md"
+                    >
+                      <BookOpen className="w-4 h-4" />
+                      <span>Baca di Wattpad</span>
+                      <ExternalLink className="w-3.5 h-3.5 opacity-90" />
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
@@ -1015,9 +1061,10 @@ export function VNPlayer({
               <div className="hidden md:block absolute inset-0 bg-[#0A0D12]/65 backdrop-blur-[2px]" />
             </div>
 
-            <div className="relative z-10 w-full md:max-w-lg bg-[#0D1017] md:bg-transparent p-6 sm:p-8 md:p-10 text-center space-y-4 sm:space-y-5 animate-vn-fade">
+            <div className="relative z-10 w-full md:max-w-xl bg-[#0D1017] md:bg-transparent p-6 sm:p-8 md:p-10 text-center space-y-4 sm:space-y-5 animate-vn-fade">
               <p className="text-xs font-medium text-[#E8B86D] tracking-wide">
-                Cerita Selesai · {backlog.length} dialog dibaca · {choicesMade} pilihan diambil
+                {currentScene.isEnding ? 'Cerita Selesai' : 'Akhir Babak Tersedia'} · {backlog.length}{' '}
+                dialog dibaca · {choicesMade} pilihan diambil
               </p>
               <h2
                 className="text-2xl sm:text-4xl font-semibold text-white [text-wrap:balance]"
@@ -1027,11 +1074,33 @@ export function VNPlayer({
               </h2>
               <p className="text-sm text-slate-300 leading-relaxed">
                 Terima kasih telah membaca <span className="text-white font-medium">{project.title}</span>.
-                {isOwner
-                  ? ' Kamu dapat mencoba cabang pilihan lain atau menyunting naskah ini di studio.'
-                  : ' Kamu dapat mengulangi cerita untuk menjelajahi cabang pilihan lainnya.'}
+                {!currentScene.isEnding && wattpadUrl
+                  ? ' Babak visual novel berikutnya sedang disiapkan — kamu bisa langsung melanjutkan membaca versi lengkapnya di Wattpad.'
+                  : !currentScene.isEnding
+                    ? ' Ini adalah babak terakhir yang tersedia saat ini. Nantikan kelanjutan babak berikutnya!'
+                    : isOwner
+                      ? ' Kamu dapat mencoba cabang pilihan lain atau menyunting naskah ini di studio.'
+                      : ' Kamu dapat mengulangi cerita untuk menjelajahi cabang pilihan lainnya.'}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+
+              {wattpadUrl && (
+                <div className="pt-1">
+                  <a
+                    href={wattpadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-lg bg-[#FF6122] hover:bg-[#E8551B] text-white text-sm font-semibold transition-colors whitespace-nowrap shadow-[0_10px_28px_rgba(255,97,34,0.35)]"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    <span>
+                      {currentScene.isEnding ? 'Baca Versi Wattpad' : 'Lanjut Baca di Wattpad'}
+                    </span>
+                    <ExternalLink className="w-4 h-4 opacity-90" />
+                  </a>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                 {publishedSummary && (
                   <button
                     type="button"
