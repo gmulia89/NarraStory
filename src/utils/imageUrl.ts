@@ -142,13 +142,48 @@ export function getGoogleDriveFallbackUrl(rawUrl: string | undefined | null): st
 export interface NormalizedAudioUrlResult {
   url: string;
   convertedFromGDrive: boolean;
+  convertedFromGitHub: boolean;
   isGoogleDrive: boolean;
+  isGitHub: boolean;
   gdriveFileId: string | null;
 }
 
 /**
- * Automatically converts Google Drive share links into a canonical direct audio URL
- * (`https://docs.google.com/uc?export=download&id={ID}`), preserving `resourcekey` if present.
+ * Converts standard GitHub repository file URLs into direct raw.githubusercontent.com links:
+ * - https://github.com/{owner}/{repo}/blob/{branch}/{path}
+ * - https://github.com/{owner}/{repo}/raw/{branch}/{path}
+ */
+export function convertGitHubToRawUrl(rawUrl: string): { url: string; converted: boolean; isGitHub: boolean } {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return { url: '', converted: false, isGitHub: false };
+
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'raw.githubusercontent.com') {
+      return { url: trimmed, converted: false, isGitHub: true };
+    }
+    if (host === 'github.com' || host === 'www.github.com') {
+      const match = parsed.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+      if (match) {
+        const [, owner, repo, restPath] = match;
+        return {
+          url: `https://raw.githubusercontent.com/${owner}/${repo}/${restPath}`,
+          converted: true,
+          isGitHub: true,
+        };
+      }
+    }
+  } catch {
+    // Ignore non-URL relative paths like /sfx/file.mp3
+  }
+
+  return { url: trimmed, converted: false, isGitHub: false };
+}
+
+/**
+ * Automatically converts Google Drive share links and GitHub file links into canonical
+ * direct audio URLs while preserving relative project paths like /sfx/... or /assets/...
  */
 export function normalizeAudioUrl(rawUrl: string): NormalizedAudioUrlResult {
   const trimmed = (rawUrl ?? '').trim();
@@ -156,7 +191,21 @@ export function normalizeAudioUrl(rawUrl: string): NormalizedAudioUrlResult {
     return {
       url: '',
       convertedFromGDrive: false,
+      convertedFromGitHub: false,
       isGoogleDrive: false,
+      isGitHub: false,
+      gdriveFileId: null,
+    };
+  }
+
+  const gh = convertGitHubToRawUrl(trimmed);
+  if (gh.isGitHub) {
+    return {
+      url: gh.url,
+      convertedFromGDrive: false,
+      convertedFromGitHub: gh.converted,
+      isGoogleDrive: false,
+      isGitHub: true,
       gdriveFileId: null,
     };
   }
@@ -166,7 +215,9 @@ export function normalizeAudioUrl(rawUrl: string): NormalizedAudioUrlResult {
     return {
       url: trimmed,
       convertedFromGDrive: false,
+      convertedFromGitHub: false,
       isGoogleDrive: false,
+      isGitHub: false,
       gdriveFileId: null,
     };
   }
@@ -179,7 +230,9 @@ export function normalizeAudioUrl(rawUrl: string): NormalizedAudioUrlResult {
   return {
     url: canonicalUrl,
     convertedFromGDrive: !alreadyCanonical,
+    convertedFromGitHub: false,
     isGoogleDrive: true,
+    isGitHub: false,
     gdriveFileId: fileId,
   };
 }
@@ -189,10 +242,16 @@ export function normalizeAudioUrl(rawUrl: string): NormalizedAudioUrlResult {
  * For Google Drive files, tries the same-origin `/api/gdrive-audio?id=...` stream proxy first
  * (which handles large-file confirmation tokens, Range requests, and bypasses browser CORB/403),
  * then falls back through direct Google Drive audio endpoints.
+ * For GitHub links, automatically resolves to raw.githubusercontent.com.
  */
 export function getAudioPlaybackCandidates(rawUrl: string | undefined | null): string[] {
   const trimmed = (rawUrl ?? '').trim();
   if (!trimmed) return [];
+
+  const gh = convertGitHubToRawUrl(trimmed);
+  if (gh.isGitHub) {
+    return [gh.url];
+  }
 
   const fileId = extractGoogleDriveFileId(trimmed);
   if (fileId) {

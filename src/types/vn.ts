@@ -146,6 +146,7 @@ export interface VNDialogueLine {
   featuredImageUrl?: string; // Optional large insert photo that leaves surrounding background visible
   featuredImagePosition?: CharacterPosition;
   soundEffect?: DialogueSfx;
+  customSfxUrl?: string; // Optional custom audio SFX URL (GitHub raw, /sfx/, Google Drive, or https://)
 }
 
 export interface VNScene {

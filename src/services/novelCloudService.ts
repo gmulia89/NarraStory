@@ -136,10 +136,12 @@ function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; repl
 
 function sanitizeAudioUrl(url: string | undefined | null): string {
   const normalized = normalizeAudioUrl(url ?? '').url;
-  if (!normalized) return '';
+  if (!normalized || normalized.includes('..')) return '';
   if (
     normalized.length <= 600 &&
-    (normalized.startsWith('https://') || normalized.startsWith('/assets/'))
+    (normalized.startsWith('https://') ||
+      normalized.startsWith('/assets/') ||
+      normalized.startsWith('/sfx/'))
   ) {
     return normalized;
   }
@@ -454,6 +456,7 @@ export async function publishNovelProject(
           featuredImageUrl: featuredMediaUrl,
           featuredImagePosition: safePosition,
           soundEffect: safeSfx,
+          customSfxUrl: sanitizeAudioUrl(ln.customSfxUrl),
         };
       });
 

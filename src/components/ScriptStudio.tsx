@@ -4,6 +4,8 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -19,9 +21,11 @@ import {
   Plus,
   RotateCcw,
   Settings2,
+  Sparkles,
   Trash2,
   Upload,
   UserPlus,
+  Users,
   Video,
   Volume2,
   X,
@@ -122,6 +126,9 @@ export function ScriptStudio({
 
   const [selectedLineIndex, setSelectedLineIndex] = useState<number>(0);
   const [previewChoices, setPreviewChoices] = useState<boolean>(false);
+  const [leftTab, setLeftTab] = useState<'lines' | 'scenes'>('lines');
+  const [lineTab, setLineTab] = useState<'characters' | 'effects' | 'media'>('characters');
+  const [rightTab, setRightTab] = useState<'scene' | 'branches'>('scene');
   const [showProjectSettings, setShowProjectSettings] = useState<boolean>(false);
   const [showNewProjectModal, setShowNewProjectModal] = useState<boolean>(false);
   const [newProjectTitle, setNewProjectTitle] = useState<string>('');
@@ -131,12 +138,17 @@ export function ScriptStudio({
   const [previewCoverYoutube, setPreviewCoverYoutube] = useState<boolean>(false);
   const [musicGdriveNotice, setMusicGdriveNotice] = useState<string | null>(null);
   const [featuredPhotoGdriveNotice, setFeaturedPhotoGdriveNotice] = useState<string | null>(null);
+  const [customSfxNotice, setCustomSfxNotice] = useState<string | null>(null);
+  const [customSfxError, setCustomSfxError] = useState<string | null>(null);
+  const [customSfxTesting, setCustomSfxTesting] = useState<boolean>(false);
+  const [githubSfxCatalog, setGithubSfxCatalog] = useState<{ label: string; url: string }[]>([]);
   const [previewMusicPlaying, setPreviewMusicPlaying] = useState<boolean>(false);
   const [previewMusicLoading, setPreviewMusicLoading] = useState<boolean>(false);
   const [previewMusicError, setPreviewMusicError] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewSessionRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dialogueTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const disposePreviewAudio = () => {
     const prev = previewAudioRef.current;
@@ -163,7 +175,37 @@ export function ScriptStudio({
 
   useEffect(() => {
     setFeaturedPhotoGdriveNotice(null);
+    setCustomSfxNotice(null);
+    setCustomSfxError(null);
+    setCustomSfxTesting(false);
   }, [activeScene?.id, selectedLineIndex]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/sfx/catalog.json', { cache: 'no-store' })
+      .then((resp) => (resp.ok ? resp.json() : []))
+      .then((data: unknown) => {
+        if (!active || !Array.isArray(data)) return;
+        const valid = data
+          .filter(
+            (item): item is { label: string; url: string } =>
+              Boolean(item) &&
+              typeof item === 'object' &&
+              typeof (item as { label?: unknown }).label === 'string' &&
+              typeof (item as { url?: unknown }).url === 'string' &&
+              ((item as { url: string }).url.startsWith('/sfx/') ||
+                (item as { url: string }).url.startsWith('https://')),
+          )
+          .slice(0, 40);
+        setGithubSfxCatalog(valid);
+      })
+      .catch(() => {
+        // Optional static catalog file
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setPreviewCoverYoutube(false);
@@ -176,6 +218,30 @@ export function ScriptStudio({
       vnSound.stopDialogueSfx();
     };
   }, []);
+
+  const deriveAudioLabel = (rawUrl: string): string => {
+    const cleaned = rawUrl.trim().split('?')[0].split('#')[0];
+    const lastSeg = cleaned.split('/').filter(Boolean).pop() ?? '';
+    if (!lastSeg || lastSeg === 'uc') return 'SFX Kustom';
+    try {
+      const decoded = decodeURIComponent(lastSeg).replace(/\.(mp3|wav|ogg|m4a|webm)$/i, '');
+      return decoded.slice(0, 28) || 'SFX Kustom';
+    } catch {
+      return lastSeg.slice(0, 28) || 'SFX Kustom';
+    }
+  };
+
+  const handleTestCustomSfx = async (rawUrl: string | undefined) => {
+    const target = (rawUrl ?? '').trim();
+    if (!target) return;
+    setCustomSfxError(null);
+    setCustomSfxTesting(true);
+    const result = await vnSound.playCustomSfx(target, true);
+    setCustomSfxTesting(false);
+    if (!result.ok && result.error) {
+      setCustomSfxError(result.error);
+    }
+  };
 
   const handleTogglePreviewMusic = () => {
     const rawUrl = activeScene?.musicUrl?.trim() ?? '';
@@ -367,6 +433,10 @@ export function ScriptStudio({
     });
     setSelectedLineIndex(insertAt);
     setPreviewChoices(false);
+    requestAnimationFrame(() => {
+      dialogueTextareaRef.current?.focus();
+      dialogueTextareaRef.current?.select();
+    });
   };
 
   const handleDuplicateLine = (idx: number) => {
@@ -526,16 +596,27 @@ export function ScriptStudio({
           ? 'Babak Berikutnya'
           : 'Ulangi Babak';
 
+  const hasActiveEffectsOrSfx = Boolean(
+    activeLine &&
+      (activeLine.effect !== 'none' ||
+        (activeLine.soundEffect && activeLine.soundEffect !== 'none') ||
+        Boolean(activeLine.customSfxUrl?.trim())),
+  );
+  const activeFeaturedYoutubeId = activeLine
+    ? extractYouTubeVideoId(activeLine.featuredImageUrl)
+    : null;
+  const hasActiveMedia = Boolean(activeLine?.featuredImageUrl?.trim());
+
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5">
-      {/* Studio Workspace Grid: Left Outline (280px) + Center Live Stage & Line Editor + Right Scene & Branches Inspector (310px) */}
+      {/* Studio Workspace Grid: Left Outline (276px) + Center Live Stage & Focused Composer + Right Inspector (312px) */}
       <div className="grid grid-cols-1 lg:grid-cols-[276px_minmax(0,1fr)_312px] gap-5 items-start">
-        {/* LEFT COLUMN: STORY OUTLINE & DIALOGUE LIST */}
+        {/* LEFT COLUMN: PROJECT BAR + TABBED DIALOGUE / SCENES OUTLINE */}
         <aside className="rounded-xl bg-[#151A23] border border-white/8 overflow-hidden flex flex-col">
-          {/* Project Switcher & Header Summary */}
+          {/* Project Header Summary */}
           <div className="p-4 border-b border-white/8 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-300">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
                 Proyek Novel ({projects.length})
               </span>
               <button
@@ -563,37 +644,26 @@ export function ScriptStudio({
               </select>
             )}
 
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2
-                  className="text-base font-semibold text-white truncate"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  {project.title}
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                  {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
-                  {project.backgrounds.length} latar
-                  {extractYouTubeVideoId(project.coverVideoUrl) ? ' · Video YT' : ''}
-                  {getSafeWattpadUrl(project.wattpadUrl) ? ' · Wattpad' : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowProjectSettings(true)}
-                className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/8 transition-colors shrink-0"
-                title="Pengaturan Novel, Video Sampul YouTube & Ekspor JSON"
-                aria-label="Pengaturan Novel"
+            <div className="min-w-0">
+              <h2
+                className="text-base font-semibold text-white truncate"
+                style={{ fontFamily: 'var(--font-display)' }}
               >
-                <Settings2 className="w-4 h-4" />
-              </button>
+                {project.title}
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
+                {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
+                {project.backgrounds.length} latar
+                {extractYouTubeVideoId(project.coverVideoUrl) ? ' · YT' : ''}
+                {getSafeWattpadUrl(project.wattpadUrl) ? ' · Wattpad' : ''}
+              </p>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onOpenPublishModal}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs font-semibold text-white transition-colors shadow-sm whitespace-nowrap"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs font-semibold text-white transition-colors whitespace-nowrap"
               >
                 <Globe className="w-3.5 h-3.5" />
                 <span>
@@ -603,210 +673,280 @@ export function ScriptStudio({
               <button
                 type="button"
                 onClick={() => setShowProjectSettings(true)}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
-                title="Atur sampul YouTube dan info proyek novel"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                title="Pengaturan Novel, Sampul YouTube, Wattpad & Ekspor JSON"
               >
-                <Video className="w-3.5 h-3.5 text-[#E8B86D]" />
-                <span>Sampul</span>
+                <Settings2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                <span>Pengaturan</span>
               </button>
             </div>
           </div>
 
-          {/* Scenes Section */}
-          <div className="p-4 border-b border-white/8">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-xs font-semibold text-slate-300">Daftar Babak</span>
+          {/* Active Scene Quick Switcher */}
+          <div className="px-4 py-3 border-b border-white/8 bg-[#121720]/70 space-y-1.5">
+            <label
+              htmlFor="quick-scene-select"
+              className="block text-[11px] font-medium text-slate-400"
+            >
+              Babak Aktif
+            </label>
+            <div className="flex items-center gap-1.5">
+              <select
+                id="quick-scene-select"
+                value={activeScene.id}
+                onChange={(e) => handleSelectScene(e.target.value)}
+                className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none focus:border-[#DC4C3E]"
+              >
+                {project.scenes.map((scene, idx) => (
+                  <option key={scene.id} value={scene.id}>
+                    {String(idx + 1).padStart(2, '0')} · {scene.title}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={handleAddScene}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+                className="p-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-[#E8B86D] hover:text-white transition-colors shrink-0"
+                title="Tambah babak baru"
+                aria-label="Tambah babak baru"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Babak Baru</span>
+                <Plus className="w-4 h-4" />
               </button>
-            </div>
-
-            <div className="space-y-1 max-h-[230px] overflow-y-auto pr-1">
-              {project.scenes.map((scene, idx) => {
-                const isSelected = scene.id === activeScene.id;
-                const isStart = scene.id === project.startSceneId;
-                return (
-                  <div
-                    key={scene.id}
-                    className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 transition-colors ${
-                      isSelected
-                        ? 'bg-white/10 text-white'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSelectScene(scene.id)}
-                      className="flex-1 min-w-0 text-left"
-                    >
-                      <div className="text-xs font-medium truncate">
-                        <span className="font-mono tabular-nums text-slate-500 mr-1.5">
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        {scene.title}
-                      </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                        {scene.lines.length} dialog
-                        {scene.choices.length > 0 ? ` · ${scene.choices.length} cabang` : ''}
-                        {scene.musicUrl ? ' · Musik' : ''}
-                        {scene.isEnding ? ' · Akhir' : ''}
-                        {isStart ? ' · Awal' : ''}
-                      </div>
-                    </button>
-
-                    {project.scenes.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteScene(scene.id)}
-                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-slate-500 hover:text-red-400 transition-opacity"
-                        aria-label={`Hapus ${scene.title}`}
-                        title="Hapus babak"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
             </div>
           </div>
 
-          {/* Dialogue Sequence List inside Active Scene */}
-          <div className="p-4 flex-1 flex flex-col min-h-0">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-xs font-semibold text-slate-300">
-                Urutan Dialog ({activeScene.lines.length})
-              </span>
-              <button
-                type="button"
-                onClick={handleAddLine}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#DC4C3E] hover:text-[#F0685A] transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah</span>
-              </button>
-            </div>
+          {/* Left Outline Segmented Tabs: Urutan Dialog vs Daftar Babak */}
+          <div className="grid grid-cols-2 border-b border-white/8">
+            <button
+              type="button"
+              onClick={() => setLeftTab('lines')}
+              className={`px-3 py-2.5 text-xs font-medium transition-colors border-b-2 whitespace-nowrap ${
+                leftTab === 'lines'
+                  ? 'border-[#DC4C3E] text-white bg-white/[0.03]'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Dialog <span className="font-mono tabular-nums text-slate-400">({activeScene.lines.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab('scenes')}
+              className={`px-3 py-2.5 text-xs font-medium transition-colors border-b-2 whitespace-nowrap ${
+                leftTab === 'scenes'
+                  ? 'border-[#E8B86D] text-white bg-white/[0.03]'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Babak <span className="font-mono tabular-nums text-slate-400">({project.scenes.length})</span>
+            </button>
+          </div>
 
-            <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
-              {activeScene.lines.map((ln, idx) => {
-                const isSelected = idx === safeLineIndex;
-                const char = ln.speakerId
-                  ? project.characters.find((c) => c.id === ln.speakerId)
-                  : null;
-                return (
-                  <div
-                    key={ln.id}
-                    className={`group rounded-lg px-2.5 py-2 transition-colors border ${
-                      isSelected
-                        ? 'bg-[#1D2432] border-white/15 text-white'
-                        : 'bg-transparent border-transparent hover:bg-white/5 text-slate-300'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedLineIndex(idx);
-                        setPreviewChoices(false);
-                      }}
-                      className="w-full text-left"
+          {leftTab === 'lines' ? (
+            /* Dialogue Sequence List inside Active Scene */
+            <div className="p-3.5 flex-1 flex flex-col min-h-0">
+              <div className="flex items-center justify-between mb-2.5 px-0.5">
+                <span className="text-[11px] font-medium text-slate-400">
+                  Urutan di babak ini
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddLine}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#DC4C3E] hover:text-[#F0685A] transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Dialog</span>
+                </button>
+              </div>
+
+              <div className="space-y-1 max-h-[540px] overflow-y-auto pr-1">
+                {activeScene.lines.map((ln, idx) => {
+                  const isSelected = idx === safeLineIndex;
+                  const char = ln.speakerId
+                    ? project.characters.find((c) => c.id === ln.speakerId)
+                    : null;
+                  return (
+                    <div
+                      key={ln.id}
+                      className={`group rounded-lg px-2.5 py-2 transition-colors border ${
+                        isSelected
+                          ? 'bg-[#1D2432] border-white/15 text-white'
+                          : 'bg-transparent border-transparent hover:bg-white/5 text-slate-300'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span
-                          className="font-semibold truncate"
-                          style={{ color: char?.color ?? '#94A3B8' }}
-                        >
-                          {ln.speakerAlias?.trim() || char?.name || 'Narasi'}
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-500">#{idx + 1}</span>
-                      </div>
-                      <p className="text-xs text-slate-300 line-clamp-2 mt-0.5 leading-snug">
-                        {ln.text || '(Kosong)'}
-                      </p>
-                      {(ln.effect !== 'none' ||
-                        Boolean(ln.featuredImageUrl?.trim()) ||
-                        (ln.soundEffect && ln.soundEffect !== 'none')) && (
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[10px] text-slate-400">
-                          {ln.effect !== 'none' && (
-                            <span>
-                              {STAGE_EFFECTS.find((ef) => ef.value === ln.effect)?.label ?? ln.effect}
-                            </span>
-                          )}
-                          {ln.featuredImageUrl?.trim() && (
-                            <span className="text-[#E8B86D]">
-                              · {extractYouTubeVideoId(ln.featuredImageUrl) ? 'Video YT' : 'Foto'}
-                            </span>
-                          )}
-                          {ln.soundEffect && ln.soundEffect !== 'none' && (
-                            <span className="text-sky-300">
-                              ·{' '}
-                              {DIALOGUE_SFX_OPTIONS.find((s) => s.value === ln.soundEffect)?.label ??
-                                'SFX'}
-                            </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLineIndex(idx);
+                          setPreviewChoices(false);
+                        }}
+                        className="w-full text-left"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span
+                            className="font-semibold truncate"
+                            style={{ color: char?.color ?? '#94A3B8' }}
+                          >
+                            {ln.speakerAlias?.trim() || char?.name || 'Narasi'}
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-500">#{idx + 1}</span>
+                        </div>
+                        <p className="text-xs text-slate-300 line-clamp-2 mt-0.5 leading-snug">
+                          {ln.text || '(Kosong)'}
+                        </p>
+                        {(ln.effect !== 'none' ||
+                          Boolean(ln.featuredImageUrl?.trim()) ||
+                          Boolean(ln.customSfxUrl?.trim()) ||
+                          (ln.soundEffect && ln.soundEffect !== 'none')) && (
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1 text-[10px] text-slate-400">
+                            {ln.effect !== 'none' && (
+                              <span>
+                                {STAGE_EFFECTS.find((ef) => ef.value === ln.effect)?.label ?? ln.effect}
+                              </span>
+                            )}
+                            {ln.featuredImageUrl?.trim() && (
+                              <span className="text-[#E8B86D]">
+                                {extractYouTubeVideoId(ln.featuredImageUrl) ? 'Video YT' : 'Foto'}
+                              </span>
+                            )}
+                            {ln.customSfxUrl?.trim() ? (
+                              <span className="text-emerald-300 truncate max-w-[140px]">
+                                SFX: {deriveAudioLabel(ln.customSfxUrl)}
+                              </span>
+                            ) : ln.soundEffect && ln.soundEffect !== 'none' ? (
+                              <span className="text-sky-300">
+                                {DIALOGUE_SFX_OPTIONS.find((s) => s.value === ln.soundEffect)?.label ??
+                                  'SFX'}
+                              </span>
+                            ) : null}
+                          </div>
+                        )}
+                      </button>
+
+                      {isSelected && (
+                        <div className="flex items-center gap-1 mt-2 pt-1.5 border-t border-white/8">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveLine(idx, -1)}
+                            disabled={idx === 0}
+                            className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30"
+                            title="Geser ke atas"
+                            aria-label="Geser dialog ke atas"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveLine(idx, 1)}
+                            disabled={idx === activeScene.lines.length - 1}
+                            className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30"
+                            title="Geser ke bawah"
+                            aria-label="Geser dialog ke bawah"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateLine(idx)}
+                            className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10"
+                            title="Duplikasi dialog"
+                            aria-label="Duplikasi dialog"
+                          >
+                            <Copy className="w-3 h-3" />
+                          </button>
+                          <div className="flex-1" />
+                          {activeScene.lines.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLine(idx)}
+                              className="p-1 rounded text-slate-400 hover:text-red-400 hover:bg-white/10"
+                              title="Hapus dialog"
+                              aria-label="Hapus dialog"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
                           )}
                         </div>
                       )}
-                    </button>
-
-                    {isSelected && (
-                      <div className="flex items-center gap-1 mt-2 pt-1.5 border-t border-white/8">
-                        <button
-                          type="button"
-                          onClick={() => handleMoveLine(idx, -1)}
-                          disabled={idx === 0}
-                          className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30"
-                          title="Geser ke atas"
-                          aria-label="Geser dialog ke atas"
-                        >
-                          <ArrowUp className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleMoveLine(idx, 1)}
-                          disabled={idx === activeScene.lines.length - 1}
-                          className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30"
-                          title="Geser ke bawah"
-                          aria-label="Geser dialog ke bawah"
-                        >
-                          <ArrowDown className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDuplicateLine(idx)}
-                          className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10"
-                          title="Duplikasi dialog"
-                          aria-label="Duplikasi dialog"
-                        >
-                          <Copy className="w-3 h-3" />
-                        </button>
-                        <div className="flex-1" />
-                        {activeScene.lines.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteLine(idx)}
-                            className="p-1 rounded text-slate-400 hover:text-red-400 hover:bg-white/10"
-                            title="Hapus dialog"
-                            aria-label="Hapus dialog"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          ) : (
+            /* Full Scenes List */
+            <div className="p-3.5 flex-1 flex flex-col min-h-0">
+              <div className="flex items-center justify-between mb-2.5 px-0.5">
+                <span className="text-[11px] font-medium text-slate-400">
+                  Semua babak cerita
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddScene}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Babak Baru</span>
+                </button>
+              </div>
+
+              <div className="space-y-1 max-h-[540px] overflow-y-auto pr-1">
+                {project.scenes.map((scene, idx) => {
+                  const isSelected = scene.id === activeScene.id;
+                  const isStart = scene.id === project.startSceneId;
+                  return (
+                    <div
+                      key={scene.id}
+                      className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 transition-colors border ${
+                        isSelected
+                          ? 'bg-[#1D2432] border-white/15 text-white'
+                          : 'border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectScene(scene.id);
+                          setLeftTab('lines');
+                        }}
+                        className="flex-1 min-w-0 text-left"
+                      >
+                        <div className="text-xs font-medium truncate">
+                          <span className="font-mono tabular-nums text-slate-500 mr-1.5">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          {scene.title}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                          {scene.lines.length} dialog
+                          {scene.choices.length > 0 ? ` · ${scene.choices.length} cabang` : ''}
+                          {scene.musicUrl ? ' · Musik' : ''}
+                          {scene.isEnding ? ' · Akhir' : ''}
+                          {isStart ? ' · Awal' : ''}
+                        </div>
+                      </button>
+
+                      {project.scenes.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteScene(scene.id)}
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-slate-500 hover:text-red-400 transition-opacity"
+                          aria-label={`Hapus ${scene.title}`}
+                          title="Hapus babak"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </aside>
 
-        {/* CENTER COLUMN: LIVE INTERACTIVE STAGE + ACTIVE DIALOGUE COMPOSER */}
+        {/* CENTER COLUMN: LIVE INTERACTIVE STAGE + WRITER-FIRST DIALOGUE COMPOSER */}
         <section className="space-y-4 min-w-0">
-          {/* Live Stage Bar */}
+          {/* Live Stage Preview */}
           <div className="rounded-xl overflow-hidden border border-white/10 bg-[#151A23] shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/8 bg-[#121720]">
               <div className="flex items-center gap-2 min-w-0 text-xs">
@@ -863,636 +1003,930 @@ export function ScriptStudio({
             />
           </div>
 
-          {/* Active Dialogue Editor Panel */}
+          {/* Focused Active Dialogue Composer */}
           {activeLine && (
-            <div className="rounded-xl bg-[#151A23] border border-white/8 p-5 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold text-white">
-                  Sunting Dialog #{safeLineIndex + 1}
-                </h3>
+            <div className="rounded-xl bg-[#151A23] border border-white/8 overflow-hidden">
+              {/* Composer Toolbar: Quick Prev/Next + Line Actions + Add Line CTA */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-white/8 bg-[#121720]/70">
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex items-center rounded-lg bg-[#0E1117] border border-white/10 p-0.5">
+                    <button
+                      type="button"
+                      disabled={safeLineIndex === 0}
+                      onClick={() => {
+                        setSelectedLineIndex(Math.max(0, safeLineIndex - 1));
+                        setPreviewChoices(false);
+                      }}
+                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 transition-colors"
+                      title="Dialog sebelumnya"
+                      aria-label="Dialog sebelumnya"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="px-2 text-xs font-mono tabular-nums font-semibold text-white whitespace-nowrap">
+                      Dialog #{safeLineIndex + 1}
+                      <span className="text-slate-500 font-normal">/{activeScene.lines.length}</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeLineIndex >= activeScene.lines.length - 1}
+                      onClick={() => {
+                        setSelectedLineIndex(
+                          Math.min(activeScene.lines.length - 1, safeLineIndex + 1),
+                        );
+                        setPreviewChoices(false);
+                      }}
+                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 transition-colors"
+                      title="Dialog berikutnya"
+                      aria-label="Dialog berikutnya"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDuplicateLine(safeLineIndex)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors"
+                    title="Duplikasi dialog ini"
+                    aria-label="Duplikasi dialog ini"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  {activeScene.lines.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteLine(safeLineIndex)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-white/8 transition-colors"
+                      title="Hapus dialog ini"
+                      aria-label="Hapus dialog ini"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={handleAddLine}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-xs font-semibold transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Dialog Berikutnya</span>
+                  <span>Dialog Baru</span>
                 </button>
               </div>
 
-              {/* Speaker, Alias, Stage Effect & Opening SFX */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">Pembicara</label>
-                  <select
-                    value={activeLine.speakerId ?? ''}
-                    onChange={(e) => {
-                      const val = e.target.value || null;
-                      updateActiveLine((line) => {
-                        // Automatically place character on stage if chosen as speaker and not yet present
-                        let nextChars = line.stageCharacters;
-                        if (val && !nextChars.some((c) => c.characterId === val)) {
-                          const used = new Set(nextChars.map((c) => c.position));
-                          const pos: CharacterPosition = !used.has('center')
-                            ? 'center'
-                            : !used.has('left')
-                              ? 'left'
-                              : 'right';
-                          nextChars = [
-                            ...nextChars,
-                            { characterId: val, position: pos, expression: 'normal' },
-                          ];
-                        }
-                        return { ...line, speakerId: val, stageCharacters: nextChars };
-                      });
-                    }}
-                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-                  >
-                    <option value="">Narasi (Tanpa Pembicara)</option>
-                    {project.characters.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">
-                    Nama Khusus (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    value={activeLine.speakerAlias ?? ''}
-                    onChange={(e) =>
-                      updateActiveLine((line) => ({ ...line, speakerAlias: e.target.value }))
-                    }
-                    placeholder="Contoh: Suara Misterius"
-                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">Efek Panggung</label>
-                  <select
-                    value={activeLine.effect}
-                    onChange={(e) =>
-                      updateActiveLine((line) => ({
-                        ...line,
-                        effect: e.target.value as StageEffect,
-                      }))
-                    }
-                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-                  >
-                    {STAGE_EFFECTS.map((ef) => (
-                      <option key={ef.value} value={ef.value}>
-                        {ef.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">
-                    Suara Pembuka Dialog (SFX)
-                  </label>
-                  <div className="flex items-center gap-2">
+              {/* CORE WRITING BLOCK: Speaker + Dialogue Text First */}
+              <div className="p-5 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">Pembicara</label>
                     <select
-                      value={activeLine.soundEffect ?? 'none'}
+                      value={activeLine.speakerId ?? ''}
                       onChange={(e) => {
-                        const nextSfx = e.target.value as DialogueSfx;
-                        updateActiveLine((line) => ({
-                          ...line,
-                          soundEffect: nextSfx,
-                        }));
-                        if (nextSfx === 'none') {
-                          vnSound.stopDialogueSfx();
-                        } else {
-                          vnSound.playDialogueSfx(nextSfx, true);
-                        }
+                        const val = e.target.value || null;
+                        updateActiveLine((line) => {
+                          let nextChars = line.stageCharacters;
+                          if (val && !nextChars.some((c) => c.characterId === val)) {
+                            const used = new Set(nextChars.map((c) => c.position));
+                            const pos: CharacterPosition = !used.has('center')
+                              ? 'center'
+                              : !used.has('left')
+                                ? 'left'
+                                : 'right';
+                            nextChars = [
+                              ...nextChars,
+                              { characterId: val, position: pos, expression: 'normal' },
+                            ];
+                          }
+                          return { ...line, speakerId: val, stageCharacters: nextChars };
+                        });
                       }}
-                      className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                      className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                     >
-                      {DIALOGUE_SFX_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
+                      <option value="">Narasi (Tanpa Pembicara)</option>
+                      {project.characters.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      disabled={!activeLine.soundEffect || activeLine.soundEffect === 'none'}
-                      onClick={() => vnSound.playDialogueSfx(activeLine.soundEffect, true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
-                      title="Dengar pratinjau suara pembuka dialog"
-                    >
-                      <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
-                      <span>Tes</span>
-                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">
+                      Nama Khusus (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={activeLine.speakerAlias ?? ''}
+                      onChange={(e) =>
+                        updateActiveLine((line) => ({ ...line, speakerAlias: e.target.value }))
+                      }
+                      placeholder="Contoh: Suara Misterius"
+                      className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                    />
                   </div>
                 </div>
-              </div>
 
-              {/* Dialogue Textarea */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs text-slate-400">Isi Dialog / Narasi</label>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                    {activeLine.text.length} karakter
-                  </span>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs text-slate-400">Isi Dialog / Narasi</label>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {activeLine.text.length} karakter · Ctrl+Enter untuk dialog baru
+                    </span>
+                  </div>
+                  <textarea
+                    ref={dialogueTextareaRef}
+                    rows={3}
+                    value={activeLine.text}
+                    onChange={(e) =>
+                      updateActiveLine((line) => ({ ...line, text: e.target.value }))
+                    }
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddLine();
+                      }
+                    }}
+                    placeholder="Tulis percakapan atau narasi yang akan muncul di kotak dialog..."
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2.5 text-sm text-white leading-relaxed placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E] resize-y"
+                  />
                 </div>
-                <textarea
-                  rows={3}
-                  value={activeLine.text}
-                  onChange={(e) =>
-                    updateActiveLine((line) => ({ ...line, text: e.target.value }))
-                  }
-                  placeholder="Tulis percakapan atau narasi yang akan muncul di kotak dialog..."
-                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2.5 text-sm text-white leading-relaxed placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E] resize-y"
-                />
               </div>
 
-              {/* Characters on Stage */}
-              <div className="pt-4 border-t border-white/8 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-300">
-                    Karakter di Panggung
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {project.characters.length === 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => onNavigateTab('characters')}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[#0E1117] text-[#E8B86D] hover:text-white border border-white/10 transition-colors whitespace-nowrap"
-                      >
-                        <UserPlus className="w-3 h-3" />
-                        <span>Belum ada karakter · Tambah di Tab Karakter</span>
-                      </button>
-                    ) : (
-                      project.characters.map((char) => {
-                        const onStage = activeLine.stageCharacters.some(
-                          (sc) => sc.characterId === char.id,
-                        );
-                        return (
-                          <button
-                            key={char.id}
-                            type="button"
-                            onClick={() => handleToggleStageCharacter(char.id)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                              onStage
-                                ? 'bg-white/15 text-white border border-white/25'
-                                : 'bg-[#0E1117] text-slate-400 hover:text-white border border-white/8'
-                            }`}
-                          >
-                            <UserPlus className="w-3 h-3" />
-                            <span>{char.name}</span>
-                          </button>
-                        );
-                      })
+              {/* TABBED STAGING CONTROLS: Karakter | Efek & Suara | Media Sisipan */}
+              <div className="border-t border-white/8">
+                <div className="flex items-center border-b border-white/8 px-3 overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setLineTab('characters')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                      lineTab === 'characters'
+                        ? 'border-[#DC4C3E] text-white'
+                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Karakter</span>
+                    {activeLine.stageCharacters.length > 0 && (
+                      <span className="font-mono tabular-nums text-[#E8B86D]">
+                        ({activeLine.stageCharacters.length})
+                      </span>
                     )}
-                  </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLineTab('effects')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                      lineTab === 'effects'
+                        ? 'border-[#DC4C3E] text-white'
+                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Efek &amp; Suara</span>
+                    {hasActiveEffectsOrSfx && (
+                      <span className="text-[11px] text-[#E8B86D]">· Aktif</span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLineTab('media')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                      lineTab === 'media'
+                        ? 'border-[#DC4C3E] text-white'
+                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {activeFeaturedYoutubeId ? (
+                      <Video className="w-3.5 h-3.5" />
+                    ) : (
+                      <Image className="w-3.5 h-3.5" />
+                    )}
+                    <span>Media Sisipan</span>
+                    {hasActiveMedia && (
+                      <span className="text-[11px] text-[#E8B86D]">
+                        · {activeFeaturedYoutubeId ? 'Video' : 'Foto'}
+                      </span>
+                    )}
+                  </button>
                 </div>
 
-                {activeLine.stageCharacters.length > 0 && (
-                  <div className="divide-y divide-white/6 rounded-lg bg-[#0E1117] border border-white/8 px-3">
-                    {activeLine.stageCharacters.map((sc) => {
-                      const char = project.characters.find((c) => c.id === sc.characterId);
-                      if (!char) return null;
-                      const resolvedThumb = resolveCharacterImage(char, sc.expression);
-                      return (
-                        <div
-                          key={sc.characterId}
-                          className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                {/* TAB 1: CHARACTERS ON STAGE */}
+                {lineTab === 'characters' && (
+                  <div className="p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {project.characters.length === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('characters')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0E1117] text-[#E8B86D] hover:text-white border border-white/10 transition-colors whitespace-nowrap"
                         >
-                          <div className="flex items-center gap-2 min-w-[96px]">
-                            <div className="w-6 h-8 rounded overflow-hidden bg-[#151A23] border border-white/10 shrink-0 flex items-center justify-center">
-                              {resolvedThumb.url ? (
-                                <img
-                                  src={resolvedThumb.url}
-                                  alt={char.name}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover object-top"
-                                />
-                              ) : (
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>Belum ada karakter · Tambah di Tab Karakter</span>
+                        </button>
+                      ) : (
+                        project.characters.map((char) => {
+                          const onStage = activeLine.stageCharacters.some(
+                            (sc) => sc.characterId === char.id,
+                          );
+                          return (
+                            <button
+                              key={char.id}
+                              type="button"
+                              onClick={() => handleToggleStageCharacter(char.id)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap border ${
+                                onStage
+                                  ? 'bg-white/14 text-white border-white/25'
+                                  : 'bg-[#0E1117] text-slate-400 hover:text-white border-white/8'
+                              }`}
+                            >
+                              <UserPlus className="w-3 h-3" />
+                              <span>{char.name}</span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {activeLine.stageCharacters.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        Klik nama karakter di atas untuk menampilkannya di panggung pada dialog ini.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-white/8 border-t border-white/8">
+                        {activeLine.stageCharacters.map((sc) => {
+                          const char = project.characters.find((c) => c.id === sc.characterId);
+                          if (!char) return null;
+                          const resolvedThumb = resolveCharacterImage(char, sc.expression);
+                          return (
+                            <div
+                              key={sc.characterId}
+                              className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div className="flex items-center gap-2 min-w-[100px]">
+                                <div className="w-6 h-8 rounded overflow-hidden bg-[#0E1117] border border-white/10 shrink-0 flex items-center justify-center">
+                                  {resolvedThumb.url ? (
+                                    <img
+                                      src={resolvedThumb.url}
+                                      alt={char.name}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover object-top"
+                                    />
+                                  ) : (
+                                    <span
+                                      className="text-[10px] font-bold"
+                                      style={{ color: char.color }}
+                                    >
+                                      {char.name.slice(0, 1).toUpperCase()}
+                                    </span>
+                                  )}
+                                </div>
                                 <span
-                                  className="text-[10px] font-bold"
+                                  className="text-xs font-semibold truncate"
                                   style={{ color: char.color }}
                                 >
-                                  {char.name.slice(0, 1).toUpperCase()}
+                                  {char.name}
                                 </span>
-                              )}
-                            </div>
-                            <span
-                              className="text-xs font-semibold truncate"
-                              style={{ color: char.color }}
-                            >
-                              {char.name}
-                            </span>
-                          </div>
+                              </div>
 
-                          <div className="flex flex-wrap items-center gap-2">
-                            {/* Position segmented control */}
-                            <div className="inline-flex rounded-md bg-[#151A23] p-0.5 border border-white/8">
-                              {POSITIONS.map((pos) => (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div className="inline-flex rounded-md bg-[#0E1117] p-0.5 border border-white/10">
+                                  {POSITIONS.map((pos) => (
+                                    <button
+                                      key={pos.value}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateStageChar(sc.characterId, { position: pos.value })
+                                      }
+                                      className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                                        sc.position === pos.value
+                                          ? 'bg-white/15 text-white'
+                                          : 'text-slate-400 hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {pos.label}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                <select
+                                  value={sc.expression}
+                                  onChange={(e) =>
+                                    handleUpdateStageChar(sc.characterId, {
+                                      expression: e.target.value as CharacterExpression,
+                                    })
+                                  }
+                                  className="rounded-md bg-[#0E1117] border border-white/10 px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-[#DC4C3E]"
+                                >
+                                  {CHARACTER_EXPRESSIONS.map((ex) => {
+                                    const hasCustomPhoto =
+                                      ex.value !== 'normal' &&
+                                      Boolean(char.expressionImages?.[ex.value]?.trim());
+                                    return (
+                                      <option key={ex.value} value={ex.value}>
+                                        {hasCustomPhoto ? `${ex.label} · Foto khusus` : ex.label}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+
                                 <button
-                                  key={pos.value}
                                   type="button"
                                   onClick={() =>
-                                    handleUpdateStageChar(sc.characterId, { position: pos.value })
+                                    handleUpdateStageChar(sc.characterId, { flipX: !sc.flipX })
                                   }
-                                  className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
-                                    sc.position === pos.value
-                                      ? 'bg-white/15 text-white'
-                                      : 'text-slate-400 hover:text-slate-200'
+                                  className={`p-1.5 rounded-md border transition-colors ${
+                                    sc.flipX
+                                      ? 'bg-white/15 border-white/25 text-white'
+                                      : 'bg-[#0E1117] border-white/10 text-slate-400 hover:text-white'
                                   }`}
+                                  title="Balik arah karakter"
+                                  aria-label="Balik arah karakter"
                                 >
-                                  {pos.label}
+                                  <FlipHorizontal2 className="w-3.5 h-3.5" />
                                 </button>
-                              ))}
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleStageCharacter(sc.characterId)}
+                                  className="p-1.5 rounded-md text-slate-500 hover:text-red-400 transition-colors"
+                                  title="Turunkan dari panggung"
+                                  aria-label={`Turunkan ${char.name} dari panggung`}
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
-
-                            {/* Expression dropdown */}
-                            <select
-                              value={sc.expression}
-                              onChange={(e) =>
-                                handleUpdateStageChar(sc.characterId, {
-                                  expression: e.target.value as CharacterExpression,
-                                })
-                              }
-                              className="rounded-md bg-[#151A23] border border-white/10 px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-[#DC4C3E]"
-                            >
-                              {CHARACTER_EXPRESSIONS.map((ex) => {
-                                const hasCustomPhoto =
-                                  ex.value !== 'normal' &&
-                                  Boolean(char.expressionImages?.[ex.value]?.trim());
-                                return (
-                                  <option key={ex.value} value={ex.value}>
-                                    {hasCustomPhoto ? `${ex.label} · Foto khusus` : ex.label}
-                                  </option>
-                                );
-                              })}
-                            </select>
-
-                            {/* Flip button */}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleUpdateStageChar(sc.characterId, { flipX: !sc.flipX })
-                              }
-                              className={`p-1.5 rounded-md border transition-colors ${
-                                sc.flipX
-                                  ? 'bg-white/15 border-white/25 text-white'
-                                  : 'bg-[#151A23] border-white/8 text-slate-400 hover:text-white'
-                              }`}
-                              title="Balik arah karakter"
-                              aria-label="Balik arah karakter"
-                            >
-                              <FlipHorizontal2 className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStageCharacter(sc.characterId)}
-                              className="p-1.5 rounded-md text-slate-500 hover:text-red-400 transition-colors"
-                              title="Turunkan dari panggung"
-                              aria-label={`Turunkan ${char.name} dari panggung`}
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
 
-              {/* Featured Media Insert on Stage (Photo or YouTube Video) */}
-              <div className="pt-4 border-t border-white/8 space-y-3">
-                {(() => {
-                  const featuredYoutubeId = extractYouTubeVideoId(activeLine.featuredImageUrl);
-                  return (
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* TAB 2: STAGE EFFECT & DIALOGUE SFX (PRESET + CUSTOM) */}
+                {lineTab === 'effects' && (
+                  <div className="p-5 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1.5">Efek Panggung</label>
+                        <select
+                          value={activeLine.effect}
+                          onChange={(e) =>
+                            updateActiveLine((line) => ({
+                              ...line,
+                              effect: e.target.value as StageEffect,
+                            }))
+                          }
+                          className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                        >
+                          {STAGE_EFFECTS.map((ef) => (
+                            <option key={ef.value} value={ef.value}>
+                              {ef.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1.5">
+                          Suara Pembuka (Preset)
+                        </label>
                         <div className="flex items-center gap-2">
-                          {featuredYoutubeId ? (
-                            <Video className="w-3.5 h-3.5 text-[#DC4C3E]" />
-                          ) : (
-                            <Image className="w-3.5 h-3.5 text-[#E8B86D]" />
-                          )}
-                          <span className="text-xs font-semibold text-slate-300">
-                            Media Sisipan di Panggung (Foto / Video YouTube)
-                          </span>
+                          <select
+                            value={activeLine.soundEffect ?? 'none'}
+                            onChange={(e) => {
+                              const nextSfx = e.target.value as DialogueSfx;
+                              updateActiveLine((line) => ({
+                                ...line,
+                                soundEffect: nextSfx,
+                              }));
+                              if (nextSfx === 'none') {
+                                vnSound.stopDialogueSfx();
+                              } else {
+                                vnSound.playDialogueSfx(nextSfx, true);
+                              }
+                            }}
+                            className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                          >
+                            {DIALOGUE_SFX_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!activeLine.soundEffect || activeLine.soundEffect === 'none'}
+                            onClick={() => vnSound.playDialogueSfx(activeLine.soundEffect, true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
+                            title="Dengar pratinjau preset suara pembuka dialog"
+                          >
+                            <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                            <span>Tes</span>
+                          </button>
                         </div>
-                        {activeLine.featuredImageUrl?.trim() ? (
+                      </div>
+                    </div>
+
+                    {/* Custom SFX (Hairline separated, single elevation) */}
+                    <div className="pt-4 border-t border-white/8 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                          <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          <span>SFX Kustom (GitHub / Google Drive / URL)</span>
+                        </label>
+                        {activeLine.customSfxUrl?.trim() ? (
                           <button
                             type="button"
                             onClick={() => {
-                              setFeaturedPhotoGdriveNotice(null);
+                              vnSound.stopDialogueSfx();
+                              setCustomSfxNotice(null);
+                              setCustomSfxError(null);
                               updateActiveLine((line) => ({
                                 ...line,
-                                featuredImageUrl: '',
+                                customSfxUrl: '',
                               }));
                             }}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-red-400 transition-colors"
                           >
-                            <X className="w-3.5 h-3.5" />
-                            <span>{featuredYoutubeId ? 'Hapus Video' : 'Hapus Foto'}</span>
+                            <X className="w-3 h-3" />
+                            <span>Hapus SFX</span>
                           </button>
                         ) : (
                           <span className="text-[11px] text-slate-500">
-                            Foto besar atau pemutar YouTube tanpa menutupi latar
+                            Opsional · menggantikan preset
                           </span>
                         )}
                       </div>
 
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                      <div className="flex items-center gap-2">
                         <input
                           type="text"
-                          value={activeLine.featuredImageUrl ?? ''}
+                          value={activeLine.customSfxUrl ?? ''}
                           onChange={(e) => {
-                            const rawValue = e.target.value;
-                            const ytId = extractYouTubeVideoId(rawValue);
-                            if (ytId) {
-                              setFeaturedPhotoGdriveNotice(
-                                'Video YouTube terdeteksi — pembaca dapat menekan Putar langsung di panggung.',
+                            setCustomSfxError(null);
+                            const normalized = normalizeAudioUrl(e.target.value);
+                            if (normalized.convertedFromGitHub) {
+                              setCustomSfxNotice(
+                                'Tautan GitHub otomatis dikonversi ke raw audio agar langsung diputar.',
                               );
-                              updateActiveLine((line) => ({
-                                ...line,
-                                featuredImageUrl: getYouTubeCanonicalUrl(ytId),
-                                featuredImagePosition: line.featuredImagePosition ?? 'center',
-                              }));
-                              return;
+                            } else if (normalized.convertedFromGDrive) {
+                              setCustomSfxNotice(
+                                'Tautan Google Drive otomatis dikonversi. Pastikan izin file publik.',
+                              );
+                            } else {
+                              setCustomSfxNotice(null);
                             }
+                            updateActiveLine((line) => ({
+                              ...line,
+                              customSfxUrl: normalized.url,
+                            }));
+                          }}
+                          placeholder="/sfx/heels.mp3, link GitHub, Google Drive, atau URL MP3/WAV..."
+                          className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                        />
+                        <button
+                          type="button"
+                          disabled={!activeLine.customSfxUrl?.trim() || customSfxTesting}
+                          onClick={() => void handleTestCustomSfx(activeLine.customSfxUrl)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
+                          title="Tes putar SFX kustom"
+                        >
+                          {customSfxTesting ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E8B86D]" />
+                          ) : (
+                            <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          )}
+                          <span>{customSfxTesting ? 'Memuat...' : 'Tes'}</span>
+                        </button>
+                      </div>
 
-                            const res = normalizeImageUrl(rawValue);
+                      {customSfxError ? (
+                        <p className="text-[11px] text-red-400 leading-snug">{customSfxError}</p>
+                      ) : customSfxNotice ? (
+                        <p className="text-[11px] text-[#73C29B] leading-snug">{customSfxNotice}</p>
+                      ) : (
+                        <p className="text-[11px] text-slate-500 leading-snug">
+                          Simpan MP3/WAV/OGG di folder{' '}
+                          <code className="font-mono text-slate-400">public/sfx/</code> GitHub (isi{' '}
+                          <code className="font-mono text-slate-400">/sfx/nama.mp3</code>) atau
+                          tempel tautan file GitHub publik agar bisa dipakai ulang.
+                        </p>
+                      )}
+
+                      {(() => {
+                        const seenUrls = new Set<string>();
+                        const reusableSfx: { label: string; url: string }[] = [];
+
+                        for (const item of githubSfxCatalog) {
+                          const u = item.url.trim();
+                          if (u && !seenUrls.has(u)) {
+                            seenUrls.add(u);
+                            reusableSfx.push({ label: item.label, url: u });
+                          }
+                        }
+
+                        for (const sc of project.scenes) {
+                          for (const ln of sc.lines) {
+                            const u = ln.customSfxUrl?.trim();
+                            if (u && !seenUrls.has(u)) {
+                              seenUrls.add(u);
+                              reusableSfx.push({ label: deriveAudioLabel(u), url: u });
+                            }
+                          }
+                        }
+
+                        if (reusableSfx.length === 0) return null;
+                        return (
+                          <div className="pt-1 space-y-1.5">
+                            <span className="block text-[11px] text-slate-500">
+                              Pakai ulang SFX tersimpan:
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {reusableSfx.slice(0, 10).map((item) => {
+                                const isSelected = activeLine.customSfxUrl?.trim() === item.url;
+                                return (
+                                  <button
+                                    key={item.url}
+                                    type="button"
+                                    onClick={() => {
+                                      setCustomSfxError(null);
+                                      setCustomSfxNotice(null);
+                                      const nextUrl = isSelected ? '' : item.url;
+                                      updateActiveLine((line) => ({
+                                        ...line,
+                                        customSfxUrl: nextUrl,
+                                      }));
+                                      if (nextUrl) {
+                                        void handleTestCustomSfx(nextUrl);
+                                      } else {
+                                        vnSound.stopDialogueSfx();
+                                      }
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors max-w-[190px] ${
+                                      isSelected
+                                        ? 'bg-emerald-500/18 border-emerald-400/50 text-emerald-200'
+                                        : 'bg-[#0E1117] border-white/10 text-slate-300 hover:border-white/20 hover:text-white'
+                                    }`}
+                                  >
+                                    <Volume2 className="w-3 h-3 shrink-0 text-[#E8B86D]" />
+                                    <span className="truncate">{item.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: FEATURED MEDIA INSERT (PHOTO OR YOUTUBE) */}
+                {lineTab === 'media' && (
+                  <div className="p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-slate-400">
+                        Tampilkan foto besar atau video YouTube di panggung tanpa menutupi latar.
+                      </span>
+                      {activeLine.featuredImageUrl?.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFeaturedPhotoGdriveNotice(null);
+                            updateActiveLine((line) => ({
+                              ...line,
+                              featuredImageUrl: '',
+                            }));
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors whitespace-nowrap"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>{activeFeaturedYoutubeId ? 'Hapus Video' : 'Hapus Foto'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                      <input
+                        type="text"
+                        value={activeLine.featuredImageUrl ?? ''}
+                        onChange={(e) => {
+                          const rawValue = e.target.value;
+                          const ytId = extractYouTubeVideoId(rawValue);
+                          if (ytId) {
                             setFeaturedPhotoGdriveNotice(
-                              res.convertedFromGDrive
-                                ? 'Tautan Google Drive otomatis dikonversi agar tampil langsung di panggung.'
-                                : null,
+                              'Video YouTube terdeteksi — pembaca dapat menekan Putar langsung di panggung.',
                             );
                             updateActiveLine((line) => ({
                               ...line,
-                              featuredImageUrl: res.url,
+                              featuredImageUrl: getYouTubeCanonicalUrl(ytId),
                               featuredImagePosition: line.featuredImagePosition ?? 'center',
                             }));
-                          }}
-                          placeholder="Tempel URL foto, Google Drive, atau link YouTube (https://youtu.be/...)"
-                          className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                        />
+                            return;
+                          }
 
-                        <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10 shrink-0 self-start sm:self-auto">
-                          {POSITIONS.map((pos) => {
-                            const activePos = activeLine.featuredImagePosition ?? 'center';
-                            return (
-                              <button
-                                key={pos.value}
-                                type="button"
-                                onClick={() =>
-                                  updateActiveLine((line) => ({
-                                    ...line,
-                                    featuredImagePosition: pos.value,
-                                  }))
-                                }
-                                className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                                  activePos === pos.value
-                                    ? 'bg-white/15 text-white'
-                                    : 'text-slate-400 hover:text-slate-200'
-                                }`}
-                              >
-                                {pos.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                          const res = normalizeImageUrl(rawValue);
+                          setFeaturedPhotoGdriveNotice(
+                            res.convertedFromGDrive
+                              ? 'Tautan Google Drive otomatis dikonversi agar tampil langsung di panggung.'
+                              : null,
+                          );
+                          updateActiveLine((line) => ({
+                            ...line,
+                            featuredImageUrl: res.url,
+                            featuredImagePosition: line.featuredImagePosition ?? 'center',
+                          }));
+                        }}
+                        placeholder="Tempel URL foto, Google Drive, atau link YouTube (https://youtu.be/...)"
+                        className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                      />
 
-                      {featuredPhotoGdriveNotice ? (
-                        <p className="text-[11px] text-emerald-400">{featuredPhotoGdriveNotice}</p>
-                      ) : featuredYoutubeId ? (
-                        <p className="text-[11px] text-emerald-400">
-                          Mode Video YouTube aktif — klik tombol Putar di panggung pratinjau untuk menguji.
-                        </p>
-                      ) : null}
-                    </>
-                  );
-                })()}
-
-                {(() => {
-                  const quickAssets: { id: string; label: string; url: string; tag: string }[] = [
-                    ...project.characters
-                      .filter((c) => !isCharacterCountedInCover(c) && Boolean(c.imageUrl?.trim()))
-                      .map((c) => ({
-                        id: `char-special-${c.id}`,
-                        label: c.name,
-                        url: c.imageUrl,
-                        tag: 'Khusus',
-                      })),
-                    ...project.backgrounds
-                      .filter((b) => Boolean(b.imageUrl?.trim()))
-                      .map((b) => ({
-                        id: `bg-${b.id}`,
-                        label: b.name,
-                        url: b.imageUrl,
-                        tag: 'Latar',
-                      })),
-                  ];
-                  if (quickAssets.length === 0) return null;
-                  return (
-                    <div className="space-y-1.5">
-                      <span className="block text-[11px] text-slate-500">
-                        Pilih cepat dari gambar proyek:
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {quickAssets.slice(0, 8).map((asset) => {
-                          const isChosen = activeLine.featuredImageUrl?.trim() === asset.url.trim();
+                      <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10 shrink-0 self-start sm:self-auto">
+                        {POSITIONS.map((pos) => {
+                          const activePos = activeLine.featuredImagePosition ?? 'center';
                           return (
                             <button
-                              key={asset.id}
+                              key={pos.value}
                               type="button"
-                              onClick={() => {
-                                setFeaturedPhotoGdriveNotice(null);
+                              onClick={() =>
                                 updateActiveLine((line) => ({
                                   ...line,
-                                  featuredImageUrl: isChosen ? '' : asset.url,
-                                  featuredImagePosition: line.featuredImagePosition ?? 'center',
-                                }));
-                              }}
-                              className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors max-w-[180px] ${
-                                isChosen
-                                  ? 'bg-[#E8B86D]/18 border-[#E8B86D]/50 text-white'
-                                  : 'bg-[#0E1117] border-white/8 text-slate-300 hover:border-white/20 hover:text-white'
+                                  featuredImagePosition: pos.value,
+                                }))
+                              }
+                              className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                                activePos === pos.value
+                                  ? 'bg-white/15 text-white'
+                                  : 'text-slate-400 hover:text-slate-200'
                               }`}
                             >
-                              <img
-                                src={asset.url}
-                                alt={asset.label}
-                                referrerPolicy="no-referrer"
-                                className="w-5 h-5 rounded object-cover shrink-0 bg-black/40"
-                              />
-                              <span className="truncate">{asset.label}</span>
+                              {pos.label}
                             </button>
                           );
                         })}
                       </div>
                     </div>
-                  );
-                })()}
+
+                    {featuredPhotoGdriveNotice ? (
+                      <p className="text-[11px] text-emerald-400">{featuredPhotoGdriveNotice}</p>
+                    ) : activeFeaturedYoutubeId ? (
+                      <p className="text-[11px] text-emerald-400">
+                        Mode Video YouTube aktif — klik tombol Putar di panggung pratinjau untuk
+                        menguji.
+                      </p>
+                    ) : null}
+
+                    {(() => {
+                      const quickAssets: { id: string; label: string; url: string }[] = [
+                        ...project.characters
+                          .filter((c) => !isCharacterCountedInCover(c) && Boolean(c.imageUrl?.trim()))
+                          .map((c) => ({
+                            id: `char-special-${c.id}`,
+                            label: c.name,
+                            url: c.imageUrl,
+                          })),
+                        ...project.backgrounds
+                          .filter((b) => Boolean(b.imageUrl?.trim()))
+                          .map((b) => ({
+                            id: `bg-${b.id}`,
+                            label: b.name,
+                            url: b.imageUrl,
+                          })),
+                      ];
+                      if (quickAssets.length === 0) return null;
+                      return (
+                        <div className="pt-1 space-y-1.5">
+                          <span className="block text-[11px] text-slate-500">
+                            Pilih cepat dari gambar proyek:
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {quickAssets.slice(0, 8).map((asset) => {
+                              const isChosen =
+                                activeLine.featuredImageUrl?.trim() === asset.url.trim();
+                              return (
+                                <button
+                                  key={asset.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setFeaturedPhotoGdriveNotice(null);
+                                    updateActiveLine((line) => ({
+                                      ...line,
+                                      featuredImageUrl: isChosen ? '' : asset.url,
+                                      featuredImagePosition: line.featuredImagePosition ?? 'center',
+                                    }));
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors max-w-[180px] ${
+                                    isChosen
+                                      ? 'bg-[#E8B86D]/18 border-[#E8B86D]/50 text-white'
+                                      : 'bg-[#0E1117] border-white/10 text-slate-300 hover:border-white/20 hover:text-white'
+                                  }`}
+                                >
+                                  <img
+                                    src={asset.url}
+                                    alt={asset.label}
+                                    referrerPolicy="no-referrer"
+                                    className="w-5 h-5 rounded object-cover shrink-0 bg-black/40"
+                                  />
+                                  <span className="truncate">{asset.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
             </div>
           )}
         </section>
 
-        {/* RIGHT COLUMN: SCENE SETTINGS & BRANCHING CHOICES */}
-        <aside className="rounded-xl bg-[#151A23] border border-white/8 p-4 space-y-5">
-          {/* Scene Properties */}
-          <div className="space-y-3.5">
-            <h3 className="text-xs font-semibold text-slate-300">Pengaturan Babak</h3>
+        {/* RIGHT COLUMN: TABBED SCENE & FLOW INSPECTOR */}
+        <aside className="rounded-xl bg-[#151A23] border border-white/8 overflow-hidden">
+          <div className="grid grid-cols-2 border-b border-white/8">
+            <button
+              type="button"
+              onClick={() => setRightTab('scene')}
+              className={`px-3 py-3 text-xs font-medium transition-colors border-b-2 whitespace-nowrap ${
+                rightTab === 'scene'
+                  ? 'border-[#DC4C3E] text-white bg-white/[0.03]'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Babak &amp; Musik
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('branches')}
+              className={`px-3 py-3 text-xs font-medium transition-colors border-b-2 whitespace-nowrap ${
+                rightTab === 'branches'
+                  ? 'border-[#E8B86D] text-white bg-white/[0.03]'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Alur &amp; Cabang
+              {activeScene.choices.length > 0 && (
+                <span className="ml-1 font-mono tabular-nums text-[#E8B86D]">
+                  ({activeScene.choices.length})
+                </span>
+              )}
+            </button>
+          </div>
 
-            <div>
-              <label className="block text-xs text-slate-400 mb-1.5">Judul Babak</label>
-              <input
-                type="text"
-                value={activeScene.title}
-                onChange={(e) =>
-                  updateActiveScene((scene) => ({ ...scene, title: e.target.value }))
-                }
-                className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-              />
-            </div>
+          {rightTab === 'scene' ? (
+            <div className="p-4 space-y-4">
+              {/* Scene Basic Properties */}
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Judul Babak</label>
+                  <input
+                    type="text"
+                    value={activeScene.title}
+                    onChange={(e) =>
+                      updateActiveScene((scene) => ({ ...scene, title: e.target.value }))
+                    }
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                  />
+                </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs text-slate-400">Latar Tempat</label>
-                {project.backgrounds.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('backgrounds')}
-                    className="text-[11px] font-medium text-[#E8B86D] hover:text-white transition-colors"
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs text-slate-400">Latar Tempat</label>
+                    {project.backgrounds.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('backgrounds')}
+                        className="text-[11px] font-medium text-[#E8B86D] hover:text-white transition-colors"
+                      >
+                        + Tambah Latar
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    value={activeScene.backgroundId}
+                    onChange={(e) =>
+                      updateActiveScene((scene) => ({ ...scene, backgroundId: e.target.value }))
+                    }
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                   >
-                    + Tambah Latar
-                  </button>
-                )}
-              </div>
-              <select
-                value={activeScene.backgroundId}
-                onChange={(e) =>
-                  updateActiveScene((scene) => ({ ...scene, backgroundId: e.target.value }))
-                }
-                className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-              >
-                {(project.backgrounds.length === 0 || !activeScene.backgroundId) && (
-                  <option value="">(Belum ada latar dipilih)</option>
-                )}
-                {project.backgrounds.map((bg) => (
-                  <option key={bg.id} value={bg.id}>
-                    {bg.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+                    {(project.backgrounds.length === 0 || !activeScene.backgroundId) && (
+                      <option value="">(Belum ada latar dipilih)</option>
+                    )}
+                    {project.backgrounds.map((bg) => (
+                      <option key={bg.id} value={bg.id}>
+                        {bg.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-            <div>
-              <label className="block text-xs text-slate-400 mb-1.5">Suasana Visual</label>
-              <select
-                value={activeScene.backgroundFilter}
-                onChange={(e) =>
-                  updateActiveScene((scene) => ({
-                    ...scene,
-                    backgroundFilter: e.target.value as BackgroundFilter,
-                  }))
-                }
-                className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-              >
-                {FILTERS.map((f) => (
-                  <option key={f.value} value={f.value}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Scene Background Music (BGM) */}
-            <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
-                  <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
-                  <span>Musik Latar Babak</span>
-                </label>
-                {activeScene.musicUrl && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopPreviewMusic();
-                      setMusicGdriveNotice(null);
-                      updateActiveScene((scene) => ({ ...scene, musicUrl: '' }));
-                    }}
-                    className="text-[11px] text-slate-400 hover:text-red-400 transition-colors"
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Suasana Visual</label>
+                  <select
+                    value={activeScene.backgroundFilter}
+                    onChange={(e) =>
+                      updateActiveScene((scene) => ({
+                        ...scene,
+                        backgroundFilter: e.target.value as BackgroundFilter,
+                      }))
+                    }
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                   >
-                    Hapus
-                  </button>
-                )}
+                    {FILTERS.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <input
-                type="text"
-                value={activeScene.musicUrl ?? ''}
-                onChange={(e) => {
-                  stopPreviewMusic();
-                  const normalized = normalizeAudioUrl(e.target.value);
-                  if (normalized.convertedFromGDrive) {
-                    setMusicGdriveNotice(
-                      'Link Google Drive otomatis dikonversi ke target file audio. Pastikan izin akses: Siapa saja yang memiliki link.',
-                    );
-                  } else if (!normalized.isGoogleDrive) {
-                    setMusicGdriveNotice(null);
-                  }
-                  updateActiveScene((scene) => ({ ...scene, musicUrl: normalized.url }));
-                }}
-                placeholder="Tempel link Google Drive MP3, URL https://, atau pilih musik terunggah..."
-                className="w-full rounded-md bg-[#151A23] border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-              />
-
-              {/* Ready-to-use uploaded audio tracks */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {READY_AUDIO_TRACKS.map((track) => {
-                  const isActiveTrack = activeScene.musicUrl === track.url;
-                  return (
+              {/* Scene Background Music (BGM) — Hairline separated */}
+              <div className="pt-4 border-t border-white/8 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                    <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
+                    <span>Musik Latar Babak</span>
+                  </label>
+                  {activeScene.musicUrl && (
                     <button
-                      key={track.url}
                       type="button"
                       onClick={() => {
                         stopPreviewMusic();
                         setMusicGdriveNotice(null);
-                        updateActiveScene((scene) => ({ ...scene, musicUrl: track.url }));
+                        updateActiveScene((scene) => ({ ...scene, musicUrl: '' }));
                       }}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
-                        isActiveTrack
-                          ? 'bg-[#E8B86D]/18 border-[#E8B86D]/45 text-[#E8B86D]'
-                          : 'bg-[#151A23] border-white/10 text-slate-300 hover:text-white hover:border-white/20'
-                      }`}
+                      className="text-[11px] text-slate-400 hover:text-red-400 transition-colors"
                     >
-                      <Music className="w-3 h-3" />
-                      <span>Pakai {track.label}</span>
+                      Hapus
                     </button>
-                  );
-                })}
-              </div>
+                  )}
+                </div>
 
-              {musicGdriveNotice ? (
-                <p className="text-[11px] text-[#73C29B] leading-snug">{musicGdriveNotice}</p>
-              ) : (
-                <p className="text-[10.5px] text-slate-500 leading-snug">
-                  Tempel link bagikan Google Drive (MP3/OGG/WAV) yang disetel publik, atau pakai musik terunggah di atas.
-                </p>
-              )}
+                <input
+                  type="text"
+                  value={activeScene.musicUrl ?? ''}
+                  onChange={(e) => {
+                    stopPreviewMusic();
+                    const normalized = normalizeAudioUrl(e.target.value);
+                    if (normalized.convertedFromGDrive) {
+                      setMusicGdriveNotice(
+                        'Link Google Drive otomatis dikonversi. Pastikan izin file diatur publik.',
+                      );
+                    } else if (!normalized.isGoogleDrive) {
+                      setMusicGdriveNotice(null);
+                    }
+                    updateActiveScene((scene) => ({ ...scene, musicUrl: normalized.url }));
+                  }}
+                  placeholder="Link Google Drive MP3, URL https://, atau pilih musik..."
+                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                />
 
-              {activeScene.musicUrl && (
-                <div className="pt-1 flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {READY_AUDIO_TRACKS.map((track) => {
+                    const isActiveTrack = activeScene.musicUrl === track.url;
+                    return (
+                      <button
+                        key={track.url}
+                        type="button"
+                        onClick={() => {
+                          stopPreviewMusic();
+                          setMusicGdriveNotice(null);
+                          updateActiveScene((scene) => ({ ...scene, musicUrl: track.url }));
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                          isActiveTrack
+                            ? 'bg-[#E8B86D]/18 border-[#E8B86D]/45 text-[#E8B86D]'
+                            : 'bg-[#0E1117] border-white/10 text-slate-300 hover:text-white hover:border-white/20'
+                        }`}
+                      >
+                        <Music className="w-3 h-3" />
+                        <span>{track.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {musicGdriveNotice ? (
+                  <p className="text-[11px] text-[#73C29B] leading-snug">{musicGdriveNotice}</p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Dukung Google Drive (MP3/OGG/WAV) publik atau musik terunggah di atas.
+                  </p>
+                )}
+
+                {activeScene.musicUrl && (
                   <button
                     type="button"
                     onClick={handleTogglePreviewMusic}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                       previewMusicPlaying
                         ? 'bg-[#DC4C3E] text-white'
                         : previewMusicLoading
@@ -1515,182 +1949,192 @@ export function ScriptStudio({
                           : 'Tes Putar Musik'}
                     </span>
                   </button>
-                </div>
-              )}
+                )}
 
-              {previewMusicError && (
-                <p className="text-[11px] text-red-400 leading-snug">{previewMusicError}</p>
-              )}
-            </div>
-
-            {/* Start / Ending toggles */}
-            <div className="flex items-center justify-between pt-1">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(activeScene.isEnding)}
-                  onChange={(e) =>
-                    updateActiveScene((scene) => ({
-                      ...scene,
-                      isEnding: e.target.checked,
-                      endingTitle: e.target.checked
-                        ? scene.endingTitle || scene.title
-                        : scene.endingTitle,
-                    }))
-                  }
-                  className="rounded border-white/20 bg-[#0E1117] accent-[#DC4C3E]"
-                />
-                <span>Tandai sebagai Akhir Cerita</span>
-              </label>
-
-              {project.startSceneId !== activeScene.id && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateProject((prev) => ({ ...prev, startSceneId: activeScene.id }))
-                  }
-                  className="text-xs text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
-                >
-                  Jadikan Awal
-                </button>
-              )}
-            </div>
-
-            {activeScene.isEnding && (
-              <div>
-                <label className="block text-xs text-slate-400 mb-1.5">Judul Layar Akhir</label>
-                <input
-                  type="text"
-                  value={activeScene.endingTitle ?? ''}
-                  onChange={(e) =>
-                    updateActiveScene((scene) => ({ ...scene, endingTitle: e.target.value }))
-                  }
-                  placeholder="Akhir 1 — Rahasia Terungkap"
-                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-                />
+                {previewMusicError && (
+                  <p className="text-[11px] text-red-400 leading-snug">{previewMusicError}</p>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Branching Choices / Flow Control */}
-          <div className="pt-4 border-t border-white/8 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-slate-300">Pilihan Cabang</h3>
-              <button
-                type="button"
-                onClick={handleAddChoice}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Pilihan</span>
-              </button>
-            </div>
-
-            {activeScene.choices.length === 0 ? (
-              <div className="space-y-2.5">
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Belum ada cabang pilihan. Setelah dialog terakhir selesai, cerita akan langsung menuju babak di bawah ini.
-                </p>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">
-                    Lanjut Otomatis ke Babak
+              {/* Start / Ending Status — Hairline separated */}
+              <div className="pt-4 border-t border-white/8 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeScene.isEnding)}
+                      onChange={(e) =>
+                        updateActiveScene((scene) => ({
+                          ...scene,
+                          isEnding: e.target.checked,
+                          endingTitle: e.target.checked
+                            ? scene.endingTitle || scene.title
+                            : scene.endingTitle,
+                        }))
+                      }
+                      className="rounded border-white/20 bg-[#0E1117] accent-[#DC4C3E]"
+                    />
+                    <span>Tandai Akhir Cerita</span>
                   </label>
-                  <select
-                    value={activeScene.nextSceneId ?? ''}
-                    onChange={(e) =>
-                      updateActiveScene((scene) => ({
-                        ...scene,
-                        nextSceneId: e.target.value || null,
-                      }))
-                    }
-                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
-                  >
-                    <option value="">Tamat / Berhenti di sini</option>
-                    {project.scenes
-                      .filter((s) => s.id !== activeScene.id)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.title}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {activeScene.choices.map((choice, idx) => (
-                  <div
-                    key={choice.id}
-                    className="rounded-lg bg-[#0E1117] border border-white/10 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono tabular-nums text-[#E8B86D]">
-                        Pilihan {idx + 1}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectScene(choice.targetSceneId)}
-                          className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition-colors"
-                          title="Buka babak tujuan"
-                        >
-                          <span>Buka</span>
-                          <ArrowRight className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateActiveScene((scene) => ({
-                              ...scene,
-                              choices: scene.choices.filter((c) => c.id !== choice.id),
-                            }))
-                          }
-                          className="p-1 text-slate-500 hover:text-red-400 transition-colors"
-                          aria-label={`Hapus pilihan ${idx + 1}`}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
 
+                  {project.startSceneId === activeScene.id ? (
+                    <span className="text-[11px] font-medium text-[#E8B86D] whitespace-nowrap">
+                      Babak Pembuka
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateProject((prev) => ({ ...prev, startSceneId: activeScene.id }))
+                      }
+                      className="text-xs text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      Jadikan Awal
+                    </button>
+                  )}
+                </div>
+
+                {activeScene.isEnding && (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">
+                      Judul Layar Akhir
+                    </label>
                     <input
                       type="text"
-                      value={choice.label}
+                      value={activeScene.endingTitle ?? ''}
                       onChange={(e) =>
-                        updateActiveScene((scene) => ({
-                          ...scene,
-                          choices: scene.choices.map((c) =>
-                            c.id === choice.id ? { ...c, label: e.target.value } : c,
-                          ),
-                        }))
+                        updateActiveScene((scene) => ({ ...scene, endingTitle: e.target.value }))
                       }
-                      placeholder="Teks pilihan pemain..."
-                      className="w-full rounded-md bg-[#151A23] border border-white/10 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#DC4C3E]"
+                      placeholder="Akhir 1 — Rahasia Terungkap"
+                      className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                     />
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* TAB 2: BRANCHING CHOICES & AUTO-NEXT FLOW */
+            <div className="p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-300">
+                  {activeScene.choices.length > 0
+                    ? `${activeScene.choices.length} Pilihan Cabang`
+                    : 'Kelanjutan Babak'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddChoice}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Pilihan</span>
+                </button>
+              </div>
 
+              {activeScene.choices.length === 0 ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Belum ada cabang pilihan. Setelah dialog terakhir selesai, cerita akan langsung
+                    menuju babak di bawah ini.
+                  </p>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">
+                      Lanjut Otomatis ke Babak
+                    </label>
                     <select
-                      value={choice.targetSceneId}
+                      value={activeScene.nextSceneId ?? ''}
                       onChange={(e) =>
                         updateActiveScene((scene) => ({
                           ...scene,
-                          choices: scene.choices.map((c) =>
-                            c.id === choice.id ? { ...c, targetSceneId: e.target.value } : c,
-                          ),
+                          nextSceneId: e.target.value || null,
                         }))
                       }
-                      className="w-full rounded-md bg-[#151A23] border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-[#DC4C3E]"
+                      className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                     >
-                      {project.scenes.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          Menuju: {s.title}
-                        </option>
-                      ))}
+                      <option value="">Tamat / Berhenti di sini</option>
+                      {project.scenes
+                        .filter((s) => s.id !== activeScene.id)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.title}
+                          </option>
+                        ))}
                     </select>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/8 border-t border-white/8">
+                  {activeScene.choices.map((choice, idx) => (
+                    <div key={choice.id} className="py-3 first:pt-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-mono tabular-nums font-medium text-[#E8B86D]">
+                          Pilihan {idx + 1}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectScene(choice.targetSceneId)}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition-colors"
+                            title="Buka babak tujuan"
+                          >
+                            <span>Buka</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateActiveScene((scene) => ({
+                                ...scene,
+                                choices: scene.choices.filter((c) => c.id !== choice.id),
+                              }))
+                            }
+                            className="p-1 text-slate-500 hover:text-red-400 transition-colors"
+                            aria-label={`Hapus pilihan ${idx + 1}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={choice.label}
+                        onChange={(e) =>
+                          updateActiveScene((scene) => ({
+                            ...scene,
+                            choices: scene.choices.map((c) =>
+                              c.id === choice.id ? { ...c, label: e.target.value } : c,
+                            ),
+                          }))
+                        }
+                        placeholder="Teks pilihan pemain..."
+                        className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#DC4C3E]"
+                      />
+
+                      <select
+                        value={choice.targetSceneId}
+                        onChange={(e) =>
+                          updateActiveScene((scene) => ({
+                            ...scene,
+                            choices: scene.choices.map((c) =>
+                              c.id === choice.id ? { ...c, targetSceneId: e.target.value } : c,
+                            ),
+                          }))
+                        }
+                        className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-[#DC4C3E]"
+                      >
+                        {project.scenes.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            Menuju: {s.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </aside>
       </div>
 

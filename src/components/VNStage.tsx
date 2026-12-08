@@ -571,16 +571,21 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
     onTypingStateChange?.(isTyping);
   }, [isTyping, onTypingStateChange]);
 
-  // Play optional opening dialogue sound effect on line transition (full player mode)
+  // Play optional opening dialogue sound effect (custom audio takes priority over built-in preset)
   useEffect(() => {
     if (compact || !soundEnabled) return;
+    const customUrl = line?.customSfxUrl?.trim();
+    if (customUrl) {
+      void vnSound.playCustomSfx(customUrl);
+      return;
+    }
     const sfx = line?.soundEffect;
     if (sfx && sfx !== 'none') {
       vnSound.playDialogueSfx(sfx);
     } else {
       vnSound.stopDialogueSfx();
     }
-  }, [line?.id, line?.soundEffect, soundEnabled, compact]);
+  }, [line?.id, line?.soundEffect, line?.customSfxUrl, soundEnabled, compact]);
 
   // Ensure any lingering ambient SFX stops cleanly when leaving stage
   useEffect(() => {

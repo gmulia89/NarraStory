@@ -1,10 +1,13 @@
 import type { DialogueSfx } from '../types/vn';
+import { diagnoseAudioFailure, getAudioPlaybackCandidates } from './imageUrl';
 
 class VNSoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
   private activeSfxNodes: AudioNode[] = [];
   private activeSfxMaster: GainNode | null = null;
+  private activeCustomAudio: HTMLAudioElement | null = null;
+  private customAudioSession = 0;
 
   public setEnabled(val: boolean) {
     this.enabled = val;
@@ -71,7 +74,24 @@ class VNSoundEngine {
     return buffer;
   }
 
+  private stopCustomAudio() {
+    this.customAudioSession += 1;
+    const prev = this.activeCustomAudio;
+    this.activeCustomAudio = null;
+    if (prev) {
+      try {
+        prev.pause();
+        prev.removeAttribute('src');
+        prev.load();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
   public stopDialogueSfx() {
+    this.stopCustomAudio();
+
     const master = this.activeSfxMaster;
     const ctx = this.ctx;
     this.activeSfxMaster = null;
@@ -106,6 +126,101 @@ class VNSoundEngine {
         // Ignore
       }
     }, 100);
+  }
+
+  /**
+   * Plays a user-provided custom SFX audio file (GitHub raw, /sfx/, Google Drive, or https://).
+   * Returns a promise resolving to playback status so Studio preview buttons can surface errors.
+   */
+  public playCustomSfx(
+    rawUrl: string | undefined | null,
+    forcePlay = false,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const trimmed = (rawUrl ?? '').trim();
+    if (!trimmed || typeof window === 'undefined') {
+      return Promise.resolve({ ok: false, error: 'Tautan audio SFX kosong.' });
+    }
+    if (!this.enabled && !forcePlay) {
+      return Promise.resolve({ ok: false });
+    }
+
+    const candidates = getAudioPlaybackCandidates(trimmed);
+    if (candidates.length === 0) {
+      return Promise.resolve({
+        ok: false,
+        error:
+          'Tautan SFX tidak valid. Gunakan path /sfx/..., link file GitHub, Google Drive publik, atau URL https://.',
+      });
+    }
+
+    this.stopDialogueSfx();
+    const sessionId = ++this.customAudioSession;
+
+    return new Promise((resolve) => {
+      const audio = new Audio();
+      audio.loop = false;
+      audio.volume = 0.72;
+      audio.preload = 'auto';
+      this.activeCustomAudio = audio;
+
+      let candidateIdx = 0;
+      let settled = false;
+      const finish = (result: { ok: boolean; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+
+      const tryCandidate = (idx: number) => {
+        if (this.customAudioSession !== sessionId) {
+          finish({ ok: false });
+          return;
+        }
+        candidateIdx = idx;
+        audio.src = candidates[idx];
+        audio.load();
+        void audio.play().catch((err: unknown) => {
+          if (this.customAudioSession !== sessionId) {
+            finish({ ok: false });
+            return;
+          }
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            finish({
+              ok: false,
+              error: 'Browser memblokir pemutaran otomatis. Klik tombol Tes sekali lagi.',
+            });
+          }
+        });
+      };
+
+      audio.addEventListener('playing', () => {
+        if (this.customAudioSession !== sessionId) return;
+        finish({ ok: true });
+      });
+
+      audio.addEventListener('ended', () => {
+        if (this.customAudioSession === sessionId) {
+          this.activeCustomAudio = null;
+        }
+      });
+
+      audio.addEventListener('error', () => {
+        if (this.customAudioSession !== sessionId) {
+          finish({ ok: false });
+          return;
+        }
+        if (candidateIdx + 1 < candidates.length) {
+          tryCandidate(candidateIdx + 1);
+        } else {
+          this.activeCustomAudio = null;
+          void diagnoseAudioFailure(trimmed).then((msg) => {
+            finish({ ok: false, error: msg });
+          });
+        }
+      });
+
+      tryCandidate(0);
+    });
   }
 
   public playTick() {
