@@ -733,7 +733,9 @@ export function ScriptStudio({
                             </span>
                           )}
                           {ln.featuredImageUrl?.trim() && (
-                            <span className="text-[#E8B86D]">· Foto</span>
+                            <span className="text-[#E8B86D]">
+                              · {extractYouTubeVideoId(ln.featuredImageUrl) ? 'Video YT' : 'Foto'}
+                            </span>
                           )}
                           {ln.soundEffect && ln.soundEffect !== 'none' && (
                             <span className="text-sky-300">
@@ -1161,87 +1163,116 @@ export function ScriptStudio({
                 )}
               </div>
 
-              {/* Featured Photo Insert on Stage */}
+              {/* Featured Media Insert on Stage (Photo or YouTube Video) */}
               <div className="pt-4 border-t border-white/8 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Image className="w-3.5 h-3.5 text-[#E8B86D]" />
-                    <span className="text-xs font-semibold text-slate-300">
-                      Foto Sisipan di Panggung (Opsional)
-                    </span>
-                  </div>
-                  {activeLine.featuredImageUrl?.trim() ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFeaturedPhotoGdriveNotice(null);
-                        updateActiveLine((line) => ({
-                          ...line,
-                          featuredImageUrl: '',
-                        }));
-                      }}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Hapus Foto</span>
-                    </button>
-                  ) : (
-                    <span className="text-[11px] text-slate-500">
-                      Rasio besar, tetap menyisakan latar belakang
-                    </span>
-                  )}
-                </div>
+                {(() => {
+                  const featuredYoutubeId = extractYouTubeVideoId(activeLine.featuredImageUrl);
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {featuredYoutubeId ? (
+                            <Video className="w-3.5 h-3.5 text-[#DC4C3E]" />
+                          ) : (
+                            <Image className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          )}
+                          <span className="text-xs font-semibold text-slate-300">
+                            Media Sisipan di Panggung (Foto / Video YouTube)
+                          </span>
+                        </div>
+                        {activeLine.featuredImageUrl?.trim() ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFeaturedPhotoGdriveNotice(null);
+                              updateActiveLine((line) => ({
+                                ...line,
+                                featuredImageUrl: '',
+                              }));
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>{featuredYoutubeId ? 'Hapus Video' : 'Hapus Foto'}</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-500">
+                            Foto besar atau pemutar YouTube tanpa menutupi latar
+                          </span>
+                        )}
+                      </div>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                  <input
-                    type="text"
-                    value={activeLine.featuredImageUrl ?? ''}
-                    onChange={(e) => {
-                      const res = normalizeImageUrl(e.target.value);
-                      setFeaturedPhotoGdriveNotice(
-                        res.convertedFromGDrive
-                          ? 'Tautan Google Drive otomatis dikonversi agar tampil langsung di panggung.'
-                          : null,
-                      );
-                      updateActiveLine((line) => ({
-                        ...line,
-                        featuredImageUrl: res.url,
-                        featuredImagePosition: line.featuredImagePosition ?? 'center',
-                      }));
-                    }}
-                    placeholder="Tempel URL foto (https://... atau link Google Drive publik)"
-                    className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                  />
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                        <input
+                          type="text"
+                          value={activeLine.featuredImageUrl ?? ''}
+                          onChange={(e) => {
+                            const rawValue = e.target.value;
+                            const ytId = extractYouTubeVideoId(rawValue);
+                            if (ytId) {
+                              setFeaturedPhotoGdriveNotice(
+                                'Video YouTube terdeteksi — pembaca dapat menekan Putar langsung di panggung.',
+                              );
+                              updateActiveLine((line) => ({
+                                ...line,
+                                featuredImageUrl: getYouTubeCanonicalUrl(ytId),
+                                featuredImagePosition: line.featuredImagePosition ?? 'center',
+                              }));
+                              return;
+                            }
 
-                  <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10 shrink-0 self-start sm:self-auto">
-                    {POSITIONS.map((pos) => {
-                      const activePos = activeLine.featuredImagePosition ?? 'center';
-                      return (
-                        <button
-                          key={pos.value}
-                          type="button"
-                          onClick={() =>
+                            const res = normalizeImageUrl(rawValue);
+                            setFeaturedPhotoGdriveNotice(
+                              res.convertedFromGDrive
+                                ? 'Tautan Google Drive otomatis dikonversi agar tampil langsung di panggung.'
+                                : null,
+                            );
                             updateActiveLine((line) => ({
                               ...line,
-                              featuredImagePosition: pos.value,
-                            }))
-                          }
-                          className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                            activePos === pos.value
-                              ? 'bg-white/15 text-white'
-                              : 'text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {pos.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                              featuredImageUrl: res.url,
+                              featuredImagePosition: line.featuredImagePosition ?? 'center',
+                            }));
+                          }}
+                          placeholder="Tempel URL foto, Google Drive, atau link YouTube (https://youtu.be/...)"
+                          className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                        />
 
-                {featuredPhotoGdriveNotice && (
-                  <p className="text-[11px] text-emerald-400">{featuredPhotoGdriveNotice}</p>
-                )}
+                        <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10 shrink-0 self-start sm:self-auto">
+                          {POSITIONS.map((pos) => {
+                            const activePos = activeLine.featuredImagePosition ?? 'center';
+                            return (
+                              <button
+                                key={pos.value}
+                                type="button"
+                                onClick={() =>
+                                  updateActiveLine((line) => ({
+                                    ...line,
+                                    featuredImagePosition: pos.value,
+                                  }))
+                                }
+                                className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                                  activePos === pos.value
+                                    ? 'bg-white/15 text-white'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {pos.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {featuredPhotoGdriveNotice ? (
+                        <p className="text-[11px] text-emerald-400">{featuredPhotoGdriveNotice}</p>
+                      ) : featuredYoutubeId ? (
+                        <p className="text-[11px] text-emerald-400">
+                          Mode Video YouTube aktif — klik tombol Putar di panggung pratinjau untuk menguji.
+                        </p>
+                      ) : null}
+                    </>
+                  );
+                })()}
 
                 {(() => {
                   const quickAssets: { id: string; label: string; url: string; tag: string }[] = [

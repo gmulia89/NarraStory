@@ -410,10 +410,16 @@ export async function publishNovelProject(
 
     const sanitizeSceneLines = (sc: VNScene) =>
       sc.lines.slice(0, 100).map((ln, li) => {
-        const featuredImgRes = ln.featuredImageUrl?.trim()
-          ? sanitizeImageUrl(ln.featuredImageUrl, '')
-          : { url: '', replaced: false };
-        if (featuredImgRes.replaced) replacedLocalImages++;
+        const rawFeatured = ln.featuredImageUrl?.trim() ?? '';
+        const ytFeaturedId = rawFeatured ? extractYouTubeVideoId(rawFeatured) : null;
+        let featuredMediaUrl = '';
+        if (ytFeaturedId) {
+          featuredMediaUrl = getYouTubeCanonicalUrl(ytFeaturedId).slice(0, 600);
+        } else if (rawFeatured) {
+          const featuredImgRes = sanitizeImageUrl(rawFeatured, '');
+          if (featuredImgRes.replaced) replacedLocalImages++;
+          featuredMediaUrl = featuredImgRes.url;
+        }
         const safeEffect: StageEffect = VALID_STAGE_EFFECTS.includes(ln.effect)
           ? ln.effect
           : 'none';
@@ -438,7 +444,7 @@ export async function publishNovelProject(
             flipX: Boolean(stc.flipX),
           })),
           effect: safeEffect,
-          featuredImageUrl: featuredImgRes.url,
+          featuredImageUrl: featuredMediaUrl,
           featuredImagePosition: safePosition,
           soundEffect: safeSfx,
         };

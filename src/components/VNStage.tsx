@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ImageOff, Sparkles } from 'lucide-react';
+import { ChevronDown, ImageOff, Play, Sparkles, X } from 'lucide-react';
 import {
   resolveCharacterImage,
   type BackgroundFilter,
@@ -16,6 +16,11 @@ import {
 import { getCutoutSpriteUrl } from '../utils/spriteCutout';
 import { vnSound } from '../utils/soundFx';
 import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
+import {
+  extractYouTubeVideoId,
+  getYouTubeEmbedUrl,
+  getYouTubeThumbnailUrl,
+} from '../utils/youtube';
 
 export type TextSpeed = 'slow' | 'normal' | 'fast' | 'instant';
 
@@ -217,7 +222,7 @@ function StageEffectOverlay({ effect, lineKey }: { effect: StageEffect; lineKey:
   return null;
 }
 
-function StageFeaturedPhoto({
+function StageFeaturedMedia({
   url,
   position = 'center',
   compact,
@@ -226,16 +231,20 @@ function StageFeaturedPhoto({
   position?: CharacterPosition;
   compact?: boolean;
 }) {
-  const normalizedUrl = resolvePlayableImageUrl(url);
+  const youtubeId = extractYouTubeVideoId(url);
+  const normalizedUrl = youtubeId ? '' : resolvePlayableImageUrl(url);
   const [resolvedUrl, setResolvedUrl] = useState<string>(normalizedUrl);
   const [failed, setFailed] = useState(false);
+  const [playingYoutube, setPlayingYoutube] = useState(false);
 
   useEffect(() => {
     setFailed(false);
     setResolvedUrl(normalizedUrl);
   }, [normalizedUrl]);
 
-  if (!resolvedUrl || failed) return null;
+  useEffect(() => {
+    setPlayingYoutube(false);
+  }, [youtubeId]);
 
   const positionClass =
     position === 'left'
@@ -243,6 +252,78 @@ function StageFeaturedPhoto({
       : position === 'right'
         ? 'right-[4%] md:right-[6%] justify-end'
         : 'left-1/2 -translate-x-1/2 justify-center';
+
+  if (youtubeId) {
+    const thumbUrl = getYouTubeThumbnailUrl(youtubeId);
+    const embedUrl = getYouTubeEmbedUrl(youtubeId, { autoplay: true });
+    const videoBoxSizeClass = compact
+      ? 'top-[6%] w-[78%] md:w-[52%] max-w-[420px]'
+      : 'top-[7%] md:top-[6%] w-[84%] sm:w-[70%] md:w-[54%] max-w-[660px]';
+
+    return (
+      <div
+        key={`yt-${youtubeId}-${position}`}
+        onClick={(e) => e.stopPropagation()}
+        className={`pointer-events-auto absolute z-[22] flex items-center animate-vn-photo ${positionClass} ${videoBoxSizeClass}`}
+      >
+        <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-white/25 bg-[#0A0D12]/90 shadow-[0_22px_54px_rgba(0,0,0,0.8)]">
+          {playingYoutube ? (
+            <>
+              <iframe
+                src={embedUrl}
+                title="Video sisipan YouTube"
+                className="w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allowFullScreen
+              />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPlayingYoutube(false);
+                }}
+                className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-black/75 hover:bg-black/90 text-[11px] font-medium text-white border border-white/15 backdrop-blur-xs transition-colors"
+                title="Tutup video"
+                aria-label="Tutup video YouTube"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Tutup</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPlayingYoutube(true);
+              }}
+              className="group relative w-full h-full block text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC4C3E]"
+              aria-label="Putar video YouTube di panggung"
+            >
+              <img
+                src={thumbUrl}
+                alt="Pratinjau video YouTube"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/20 group-hover:via-black/15 transition-colors" />
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3">
+                <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#DC4C3E]/95 group-hover:bg-[#E05648] group-hover:scale-105 transition-all flex items-center justify-center text-white shadow-[0_10px_28px_rgba(220,76,62,0.5)]">
+                  <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current ml-0.5" />
+                </span>
+                <span className="px-2.5 py-1 rounded-md bg-black/70 border border-white/15 text-[11px] sm:text-xs font-semibold text-white backdrop-blur-xs">
+                  Putar Video YouTube
+                </span>
+              </div>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!resolvedUrl || failed) return null;
 
   const boxSizeClass = compact
     ? 'top-[6%] h-[74%] md:h-[58%] max-w-[74%] md:max-w-[54%]'
@@ -645,9 +726,9 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
             );
           })}
 
-        {/* Large Featured Photo Insert (leaves surrounding background visible) */}
+        {/* Large Featured Photo or Interactive YouTube Video Insert */}
         {line?.featuredImageUrl?.trim() && (
-          <StageFeaturedPhoto
+          <StageFeaturedMedia
             url={line.featuredImageUrl}
             position={line.featuredImagePosition ?? 'center'}
             compact={compact}
