@@ -8,7 +8,21 @@ import {
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const VERCEL_AUTH_DOMAIN = 'narra-story.vercel.app';
+
+function resolveAuthDomain(): string {
+  const envDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim();
+  if (envDomain) return envDomain;
+  if (typeof window !== 'undefined' && window.location.hostname === VERCEL_AUTH_DOMAIN) {
+    return VERCEL_AUTH_DOMAIN;
+  }
+  return firebaseConfig.authDomain;
+}
+
+const app = initializeApp({
+  ...firebaseConfig,
+  authDomain: resolveAuthDomain(),
+});
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
