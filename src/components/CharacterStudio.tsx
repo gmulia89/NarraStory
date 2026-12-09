@@ -6,6 +6,7 @@ import {
   Layers,
   Loader2,
   Plus,
+  RotateCcw,
   Trash2,
   Upload,
   User,
@@ -13,13 +14,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CHARACTER_EXPRESSIONS,
   MAX_CUSTOM_EXPRESSIONS,
   MAX_EXPRESSION_LABEL_LENGTH,
   countCoverCharacters,
+  getBuiltinExpressionDefaultLabel,
   getCharacterExpressionOptions,
   isBuiltinExpression,
   isCharacterCountedInCover,
+  type BuiltinCharacterExpression,
   type CharacterCategory,
   type CharacterExpression,
   type SpriteDisplayMode,
@@ -165,9 +167,9 @@ export function CharacterStudio({
       return;
     }
     const normalized = trimmed.toLowerCase();
-    const isDuplicate =
-      CHARACTER_EXPRESSIONS.some((ex) => ex.label.toLowerCase() === normalized) ||
-      existingList.some((ce) => ce.label.trim().toLowerCase() === normalized);
+    const isDuplicate = activeExpressionOptions.some(
+      (opt) => opt.label.trim().toLowerCase() === normalized,
+    );
     if (isDuplicate) {
       setCustomExprError('Caption ekspresi dengan nama ini sudah ada pada karakter ini.');
       return;
@@ -187,6 +189,63 @@ export function CharacterStudio({
     setCustomExprError(null);
     setUploadError(null);
     setUploadNotice(null);
+  };
+
+  const handleRenameBuiltinExpression = (
+    charId: string,
+    expr: BuiltinCharacterExpression,
+    nextLabel: string,
+  ) => {
+    const clamped = nextLabel.slice(0, MAX_EXPRESSION_LABEL_LENGTH);
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      characters: prev.characters.map((c) => {
+        if (c.id !== charId) return c;
+        const nextLabels = { ...(c.expressionLabels ?? {}) };
+        nextLabels[expr] = clamped;
+        return {
+          ...c,
+          expressionLabels: nextLabels,
+        };
+      }),
+    }));
+  };
+
+  const handleBlurBuiltinExpressionLabel = (
+    charId: string,
+    expr: BuiltinCharacterExpression,
+  ) => {
+    const targetChar = project.characters.find((c) => c.id === charId);
+    if (!targetChar) return;
+    const raw = targetChar.expressionLabels?.[expr];
+    if (raw === undefined) return;
+    const defaultLabel = getBuiltinExpressionDefaultLabel(expr);
+    const trimmed = raw.trim().slice(0, MAX_EXPRESSION_LABEL_LENGTH);
+    if (!trimmed || trimmed === defaultLabel) {
+      handleResetBuiltinExpressionLabel(charId, expr);
+    } else if (trimmed !== raw) {
+      handleRenameBuiltinExpression(charId, expr, trimmed);
+    }
+  };
+
+  const handleResetBuiltinExpressionLabel = (
+    charId: string,
+    expr: BuiltinCharacterExpression,
+  ) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      characters: prev.characters.map((c) => {
+        if (c.id !== charId || !c.expressionLabels) return c;
+        const nextLabels = { ...c.expressionLabels };
+        delete nextLabels[expr];
+        return {
+          ...c,
+          expressionLabels: nextLabels,
+        };
+      }),
+    }));
   };
 
   const handleRenameCustomExpression = (charId: string, exprId: string, nextLabel: string) => {
@@ -500,7 +559,7 @@ export function CharacterStudio({
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-white truncate">
                     {activeExpression === 'normal'
-                      ? 'Foto Utama (Normal)'
+                      ? `Foto Utama (${activeExprMeta.label})`
                       : `Ekspresi: ${activeExprMeta.label}`}
                   </span>
                   {activeSlotUrl && (
@@ -578,7 +637,7 @@ export function CharacterStudio({
                     <span>
                       {uploadingDrive
                         ? 'Mengunggah ke Drive...'
-                        : activeExpression === 'normal'
+                        : activeExpression === 'normal' && !activeExprMeta.isRenamed
                           ? 'Unggah Foto ke Drive'
                           : `Unggah ${activeExprMeta.label} ke Drive`}
                     </span>
@@ -715,11 +774,15 @@ export function CharacterStudio({
                               className={`text-[11px] font-medium truncate ${
                                 isSelectedSlot
                                   ? 'text-white'
-                                  : expr.isCustom
+                                  : expr.isCustom || expr.isRenamed
                                     ? 'text-[#E8B86D]'
                                     : 'text-slate-300'
                               }`}
-                              title={expr.label}
+                              title={
+                                expr.isRenamed && expr.defaultLabel
+                                  ? `${expr.label} (Bawaan: ${expr.defaultLabel})`
+                                  : expr.label
+                              }
                             >
                               {expr.label}
                             </span>
@@ -812,52 +875,120 @@ export function CharacterStudio({
                     </form>
                   )}
 
-                  {/* Inline Caption Rename & Slot Delete Bar for Selected Custom Expression */}
-                  {activeCustomExpr && !addingCustomExpr && (
-                    <div className="mt-2 pt-3 border-t border-white/8 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="edit-custom-expr-caption"
-                          className="text-[11px] font-medium text-[#E8B86D]"
-                        >
-                          Ubah Caption Ekspresi Kustom
-                        </label>
-                        <span className="text-[10px] font-mono tabular-nums text-slate-500">
-                          {activeCustomExpr.label.length}/{MAX_EXPRESSION_LABEL_LENGTH}
-                        </span>
+                  {/* Unified Inline Caption Editor Bar (Preset + Custom Expressions) */}
+                  {!addingCustomExpr &&
+                    (activeCustomExpr ? (
+                      <div className="mt-2 pt-3 border-t border-white/8 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="edit-expr-caption"
+                            className="text-[11px] font-medium text-[#E8B86D]"
+                          >
+                            Ubah Caption Ekspresi Kustom
+                          </label>
+                          <span className="text-[10px] font-mono tabular-nums text-slate-500">
+                            {activeCustomExpr.label.length}/{MAX_EXPRESSION_LABEL_LENGTH}
+                          </span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            id="edit-expr-caption"
+                            type="text"
+                            maxLength={MAX_EXPRESSION_LABEL_LENGTH}
+                            value={activeCustomExpr.label}
+                            onChange={(e) =>
+                              handleRenameCustomExpression(
+                                activeChar.id,
+                                activeCustomExpr.id,
+                                e.target.value,
+                              )
+                            }
+                            onBlur={() =>
+                              handleBlurCustomExpressionLabel(activeChar.id, activeCustomExpr.id)
+                            }
+                            className="flex-1 min-w-0 rounded-lg bg-[#151A23] border border-white/12 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#E8B86D]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDeleteCustomExpression(activeChar.id, activeCustomExpr.id)
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/6 hover:bg-red-500/15 border border-white/10 hover:border-red-400/40 text-xs font-medium text-slate-300 hover:text-red-300 transition-colors shrink-0"
+                            title="Hapus slot ekspresi kustom ini"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus Slot</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                        <input
-                          id="edit-custom-expr-caption"
-                          type="text"
-                          maxLength={MAX_EXPRESSION_LABEL_LENGTH}
-                          value={activeCustomExpr.label}
-                          onChange={(e) =>
-                            handleRenameCustomExpression(
-                              activeChar.id,
-                              activeCustomExpr.id,
-                              e.target.value,
-                            )
-                          }
-                          onBlur={() =>
-                            handleBlurCustomExpressionLabel(activeChar.id, activeCustomExpr.id)
-                          }
-                          className="flex-1 min-w-0 rounded-lg bg-[#151A23] border border-white/12 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#E8B86D]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleDeleteCustomExpression(activeChar.id, activeCustomExpr.id)
-                          }
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/6 hover:bg-red-500/15 border border-white/10 hover:border-red-400/40 text-xs font-medium text-slate-300 hover:text-red-300 transition-colors shrink-0"
-                          title="Hapus slot ekspresi kustom ini"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Hapus Slot</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                    ) : isBuiltinExpression(activeExpression) ? (
+                      (() => {
+                        const defaultLabel = getBuiltinExpressionDefaultLabel(activeExpression);
+                        const rawOverride = activeChar.expressionLabels?.[activeExpression];
+                        const inputValue = rawOverride !== undefined ? rawOverride : defaultLabel;
+                        const isCustomized =
+                          rawOverride !== undefined &&
+                          rawOverride.trim().length > 0 &&
+                          rawOverride.trim() !== defaultLabel;
+
+                        return (
+                          <div className="mt-2 pt-3 border-t border-white/8 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor="edit-expr-caption"
+                                className="text-[11px] font-medium text-slate-300"
+                              >
+                                Ubah Caption Ekspresi{' '}
+                                {isCustomized && (
+                                  <span className="text-slate-500 font-normal">
+                                    (Bawaan: {defaultLabel})
+                                  </span>
+                                )}
+                              </label>
+                              <span className="text-[10px] font-mono tabular-nums text-slate-500">
+                                {inputValue.length}/{MAX_EXPRESSION_LABEL_LENGTH}
+                              </span>
+                            </div>
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                              <input
+                                id="edit-expr-caption"
+                                type="text"
+                                maxLength={MAX_EXPRESSION_LABEL_LENGTH}
+                                value={inputValue}
+                                placeholder={`Bawaan: ${defaultLabel}`}
+                                onChange={(e) =>
+                                  handleRenameBuiltinExpression(
+                                    activeChar.id,
+                                    activeExpression,
+                                    e.target.value,
+                                  )
+                                }
+                                onBlur={() =>
+                                  handleBlurBuiltinExpressionLabel(activeChar.id, activeExpression)
+                                }
+                                className="flex-1 min-w-0 rounded-lg bg-[#151A23] border border-white/12 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#E8B86D]"
+                              />
+                              {isCustomized && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleResetBuiltinExpressionLabel(
+                                      activeChar.id,
+                                      activeExpression,
+                                    )
+                                  }
+                                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/6 hover:bg-white/12 border border-white/10 text-xs font-medium text-slate-300 hover:text-white transition-colors shrink-0"
+                                  title={`Kembalikan caption ke "${defaultLabel}"`}
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 text-[#E8B86D]" />
+                                  <span>Reset ke {defaultLabel}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : null)}
                 </div>
 
                 <div>

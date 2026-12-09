@@ -40,12 +40,18 @@ import {
 } from 'lucide-react';
 import {
   CHARACTER_EXPRESSIONS,
+  DEFAULT_BGM_VOLUME,
+  DEFAULT_SFX_VOLUME,
   DIALOGUE_SFX_OPTIONS,
   STAGE_EFFECTS,
+  clampVolumePercent,
   countCoverCharacters,
+  getBuiltinExpressionLabel,
   groupScenesByChapter,
   isCharacterCountedInCover,
   resolveCharacterImage,
+  resolveLineSfxVolume,
+  resolveSceneBgmVolume,
   type BackgroundFilter,
   type CharacterExpression,
   type CharacterPosition,
@@ -336,12 +342,20 @@ export function ScriptStudio({
     }
   };
 
-  const handleTestCustomSfx = async (rawUrl: string | undefined) => {
+  const handleTestCustomSfx = async (rawUrl: string | undefined, volumeOverride?: number) => {
     const target = (rawUrl ?? '').trim();
     if (!target) return;
     setCustomSfxError(null);
     setCustomSfxTesting(true);
-    const result = await vnSound.playCustomSfx(target, true);
+    const effectiveVol =
+      volumeOverride ??
+      resolveLineSfxVolume(
+        project,
+        activeScene?.lines[
+          Math.min(selectedLineIndex, Math.max(0, (activeScene?.lines.length ?? 1) - 1))
+        ],
+      );
+    const result = await vnSound.playCustomSfx(target, true, effectiveVol);
     setCustomSfxTesting(false);
     if (!result.ok && result.error) {
       setCustomSfxError(result.error);
@@ -373,7 +387,7 @@ export function ScriptStudio({
 
     const audio = new Audio();
     audio.loop = true;
-    audio.volume = 0.45;
+    audio.volume = resolveSceneBgmVolume(project, activeScene) / 100;
     audio.preload = 'auto';
     previewAudioRef.current = audio;
 
@@ -447,6 +461,15 @@ export function ScriptStudio({
     ? Math.min(selectedLineIndex, Math.max(0, activeScene.lines.length - 1))
     : 0;
   const activeLine = activeScene?.lines[safeLineIndex] ?? null;
+
+  const activeSceneBgmVolume = resolveSceneBgmVolume(project, activeScene);
+  const activeLineSfxVolume = resolveLineSfxVolume(project, activeLine);
+
+  useEffect(() => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.volume = activeSceneBgmVolume / 100;
+    }
+  }, [activeSceneBgmVolume]);
 
   const updateActiveScene = (updater: (scene: VNScene) => VNScene) => {
     if (!activeScene) return;
@@ -1852,9 +1875,15 @@ export function ScriptStudio({
                                       const hasCustomPhoto =
                                         ex.value !== 'normal' &&
                                         Boolean(char.expressionImages?.[ex.value]?.trim());
+                                      const resolvedLabel = getBuiltinExpressionLabel(
+                                        char,
+                                        ex.value,
+                                      );
                                       return (
                                         <option key={ex.value} value={ex.value}>
-                                          {hasCustomPhoto ? `${ex.label} · Foto khusus` : ex.label}
+                                          {hasCustomPhoto
+                                            ? `${resolvedLabel} · Foto khusus`
+                                            : resolvedLabel}
                                         </option>
                                       );
                                     });
@@ -2161,7 +2190,7 @@ export function ScriptStudio({
                               if (nextSfx === 'none') {
                                 vnSound.stopDialogueSfx();
                               } else {
-                                vnSound.playDialogueSfx(nextSfx, true);
+                                vnSound.playDialogueSfx(nextSfx, true, activeLineSfxVolume);
                               }
                             }}
                             className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
@@ -2175,7 +2204,13 @@ export function ScriptStudio({
                           <button
                             type="button"
                             disabled={!activeLine.soundEffect || activeLine.soundEffect === 'none'}
-                            onClick={() => vnSound.playDialogueSfx(activeLine.soundEffect, true)}
+                            onClick={() =>
+                              vnSound.playDialogueSfx(
+                                activeLine.soundEffect,
+                                true,
+                                activeLineSfxVolume,
+                              )
+                            }
                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
                             title="Tes suara bawaan"
                           >
@@ -2366,6 +2401,71 @@ export function ScriptStudio({
                           </div>
                         );
                       })()}
+                    </div>
+
+                    {/* Per-Dialogue SFX Volume Override (Creator-Only) */}
+                    <div className="pt-4 border-t border-white/8 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          <label
+                            htmlFor="line-sfx-volume"
+                            className="text-xs font-medium text-slate-300"
+                          >
+                            Volume SFX Dialog Ini
+                          </label>
+                          <InfoTooltip
+                            align="left"
+                            text="Mengatur volume khusus untuk suara pembuka atau SFX kustom di dialog ini. Kosongkan (Reset) agar mengikuti setelan SFX Default Novel."
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-[11px] ${
+                              typeof activeLine.sfxVolume === 'number'
+                                ? 'text-[#E8B86D]'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {typeof activeLine.sfxVolume === 'number'
+                              ? 'Kustom Dialog'
+                              : 'Default Novel'}
+                          </span>
+                          <span className="text-xs font-mono tabular-nums text-white w-9 text-right">
+                            {activeLineSfxVolume}%
+                          </span>
+                          {typeof activeLine.sfxVolume === 'number' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateActiveLine((line) => {
+                                  const next = { ...line };
+                                  delete next.sfxVolume;
+                                  return next;
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition-colors"
+                              title="Kembalikan ke volume SFX default novel"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Reset</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        id="line-sfx-volume"
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={activeLineSfxVolume}
+                        onChange={(e) => {
+                          const nextVol = clampVolumePercent(e.target.value, DEFAULT_SFX_VOLUME);
+                          updateActiveLine((line) => ({ ...line, sfxVolume: nextVol }));
+                        }}
+                        className="w-full accent-[#DC4C3E] cursor-pointer"
+                      />
                     </div>
                   </div>
                 )}
@@ -2902,32 +3002,90 @@ export function ScriptStudio({
                 )}
 
                 {activeScene.musicUrl && (
-                  <button
-                    type="button"
-                    onClick={handleTogglePreviewMusic}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                      previewMusicPlaying
-                        ? 'bg-[#DC4C3E] text-white'
-                        : previewMusicLoading
-                          ? 'bg-[#E8B86D]/20 text-[#E8B86D]'
-                          : 'bg-white/10 hover:bg-white/16 text-slate-200'
-                    }`}
-                  >
-                    {previewMusicLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : previewMusicPlaying ? (
-                      <Pause className="w-3.5 h-3.5" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                    )}
-                    <span>
-                      {previewMusicLoading
-                        ? 'Memuat musik...'
-                        : previewMusicPlaying
-                          ? 'Jeda Pratinjau'
-                          : 'Tes Putar Musik'}
-                    </span>
-                  </button>
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={handleTogglePreviewMusic}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                        previewMusicPlaying
+                          ? 'bg-[#DC4C3E] text-white'
+                          : previewMusicLoading
+                            ? 'bg-[#E8B86D]/20 text-[#E8B86D]'
+                            : 'bg-white/10 hover:bg-white/16 text-slate-200'
+                      }`}
+                    >
+                      {previewMusicLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : previewMusicPlaying ? (
+                        <Pause className="w-3.5 h-3.5" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                      )}
+                      <span>
+                        {previewMusicLoading
+                          ? 'Memuat musik...'
+                          : previewMusicPlaying
+                            ? 'Jeda Pratinjau'
+                            : 'Tes Putar Musik'}
+                      </span>
+                    </button>
+
+                    {/* Per-Scene BGM Volume Override (Creator-Only) */}
+                    <div className="rounded-lg bg-[#0E1117] border border-white/8 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="scene-bgm-volume"
+                          className="text-[11px] font-medium text-slate-300"
+                        >
+                          Volume BGM Babak
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-[10px] ${
+                              typeof activeScene.musicVolume === 'number'
+                                ? 'text-[#E8B86D]'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {typeof activeScene.musicVolume === 'number' ? 'Kustom' : 'Default'}
+                          </span>
+                          <span className="text-[11px] font-mono tabular-nums text-white w-8 text-right">
+                            {activeSceneBgmVolume}%
+                          </span>
+                          {typeof activeScene.musicVolume === 'number' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateActiveScene((scene) => {
+                                  const next = { ...scene };
+                                  delete next.musicVolume;
+                                  return next;
+                                })
+                              }
+                              className="text-slate-400 hover:text-white transition-colors"
+                              title="Kembalikan ke volume BGM default novel"
+                              aria-label="Reset volume BGM babak ke default novel"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        id="scene-bgm-volume"
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={activeSceneBgmVolume}
+                        onChange={(e) => {
+                          const nextVol = clampVolumePercent(e.target.value, DEFAULT_BGM_VOLUME);
+                          updateActiveScene((scene) => ({ ...scene, musicVolume: nextVol }));
+                        }}
+                        className="w-full accent-[#DC4C3E] cursor-pointer"
+                      />
+                    </div>
+                  </div>
                 )}
 
                 {previewMusicError && (
@@ -3420,6 +3578,105 @@ export function ScriptStudio({
                         </a>
                       </div>
                     ) : null}
+                  </div>
+                );
+              })()}
+
+              {/* Creator-Only Novel Audio Volume Defaults (BGM & SFX) */}
+              {(() => {
+                const bgmDefault = clampVolumePercent(
+                  project.defaultBgmVolume,
+                  DEFAULT_BGM_VOLUME,
+                );
+                const sfxDefault = clampVolumePercent(
+                  project.defaultSfxVolume,
+                  DEFAULT_SFX_VOLUME,
+                );
+                const isModified =
+                  bgmDefault !== DEFAULT_BGM_VOLUME || sfxDefault !== DEFAULT_SFX_VOLUME;
+
+                return (
+                  <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                        <span className="text-xs font-medium text-slate-200">
+                          Keseimbangan Audio Novel (Khusus Kreator)
+                        </span>
+                        <InfoTooltip
+                          align="left"
+                          text="Menentukan volume standar BGM & SFX bagi seluruh pembaca (pembaca hanya bisa bisukan/jeda, tanpa slider volume). Dapat dioverride khusus di tiap babak atau dialog."
+                        />
+                      </div>
+                      {isModified && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProject((prev) => ({
+                              ...prev,
+                              defaultBgmVolume: DEFAULT_BGM_VOLUME,
+                              defaultSfxVolume: DEFAULT_SFX_VOLUME,
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reset Standar</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <label htmlFor="novel-default-bgm" className="text-slate-300">
+                            Volume BGM Default
+                          </label>
+                          <span className="font-mono tabular-nums text-white">{bgmDefault}%</span>
+                        </div>
+                        <input
+                          id="novel-default-bgm"
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={bgmDefault}
+                          onChange={(e) => {
+                            const nextVol = clampVolumePercent(e.target.value, DEFAULT_BGM_VOLUME);
+                            onUpdateProject((prev) => ({
+                              ...prev,
+                              defaultBgmVolume: nextVol,
+                            }));
+                          }}
+                          className="w-full accent-[#DC4C3E] cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <label htmlFor="novel-default-sfx" className="text-slate-300">
+                            Volume SFX Default
+                          </label>
+                          <span className="font-mono tabular-nums text-white">{sfxDefault}%</span>
+                        </div>
+                        <input
+                          id="novel-default-sfx"
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={sfxDefault}
+                          onChange={(e) => {
+                            const nextVol = clampVolumePercent(e.target.value, DEFAULT_SFX_VOLUME);
+                            onUpdateProject((prev) => ({
+                              ...prev,
+                              defaultSfxVolume: nextVol,
+                            }));
+                          }}
+                          className="w-full accent-[#DC4C3E] cursor-pointer"
+                        />
+                      </div>
+                    </div>
                   </div>
                 );
               })()}

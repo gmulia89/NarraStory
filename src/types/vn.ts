@@ -42,6 +42,10 @@ export function isBuiltinExpression(expr: string): expr is BuiltinCharacterExpre
   );
 }
 
+export function getBuiltinExpressionDefaultLabel(expr: BuiltinCharacterExpression): string {
+  return CHARACTER_EXPRESSIONS.find((item) => item.value === expr)?.label ?? 'Normal';
+}
+
 export type SpriteDisplayMode = 'cutout' | 'framed' | 'transparent';
 
 export type CharacterCategory = 'character' | 'special_image';
@@ -106,6 +110,41 @@ export const DIALOGUE_SFX_OPTIONS: { value: DialogueSfx; label: string }[] = [
   { value: 'sparkle_chime', label: 'Kilau Romantis' },
 ];
 
+export const DEFAULT_BGM_VOLUME = 45;
+export const DEFAULT_SFX_VOLUME = 75;
+
+export function clampVolumePercent(value: unknown, fallback: number): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+export function resolveSceneBgmVolume(
+  project: { defaultBgmVolume?: number } | null | undefined,
+  scene: { musicVolume?: number } | null | undefined,
+): number {
+  if (typeof scene?.musicVolume === 'number' && Number.isFinite(scene.musicVolume)) {
+    return clampVolumePercent(scene.musicVolume, DEFAULT_BGM_VOLUME);
+  }
+  if (typeof project?.defaultBgmVolume === 'number' && Number.isFinite(project.defaultBgmVolume)) {
+    return clampVolumePercent(project.defaultBgmVolume, DEFAULT_BGM_VOLUME);
+  }
+  return DEFAULT_BGM_VOLUME;
+}
+
+export function resolveLineSfxVolume(
+  project: { defaultSfxVolume?: number } | null | undefined,
+  line: { sfxVolume?: number } | null | undefined,
+): number {
+  if (typeof line?.sfxVolume === 'number' && Number.isFinite(line.sfxVolume)) {
+    return clampVolumePercent(line.sfxVolume, DEFAULT_SFX_VOLUME);
+  }
+  if (typeof project?.defaultSfxVolume === 'number' && Number.isFinite(project.defaultSfxVolume)) {
+    return clampVolumePercent(project.defaultSfxVolume, DEFAULT_SFX_VOLUME);
+  }
+  return DEFAULT_SFX_VOLUME;
+}
+
 export interface VNCharacter {
   id: string;
   name: string;
@@ -113,14 +152,26 @@ export interface VNCharacter {
   color: string;
   imageUrl: string;
   expressionImages?: Partial<Record<BuiltinCharacterExpression, string>>;
+  expressionLabels?: Partial<Record<BuiltinCharacterExpression, string>>;
   customExpressions?: VNCustomExpression[];
   spriteMode: SpriteDisplayMode;
   category?: CharacterCategory;
 }
 
+export function getBuiltinExpressionLabel(
+  character: VNCharacter,
+  expr: BuiltinCharacterExpression,
+): string {
+  const custom = character.expressionLabels?.[expr]?.trim();
+  if (custom) return custom.slice(0, MAX_EXPRESSION_LABEL_LENGTH);
+  return getBuiltinExpressionDefaultLabel(expr);
+}
+
 export interface CharacterExpressionOption {
   value: CharacterExpression;
   label: string;
+  defaultLabel?: string;
+  isRenamed?: boolean;
   isCustom: boolean;
   imageUrl: string;
 }
@@ -128,15 +179,20 @@ export interface CharacterExpressionOption {
 export function getCharacterExpressionOptions(
   character: VNCharacter,
 ): CharacterExpressionOption[] {
-  const builtins: CharacterExpressionOption[] = CHARACTER_EXPRESSIONS.map((expr) => ({
-    value: expr.value,
-    label: expr.label,
-    isCustom: false,
-    imageUrl:
-      expr.value === 'normal'
-        ? character.imageUrl || ''
-        : character.expressionImages?.[expr.value] || '',
-  }));
+  const builtins: CharacterExpressionOption[] = CHARACTER_EXPRESSIONS.map((expr) => {
+    const resolvedLabel = getBuiltinExpressionLabel(character, expr.value);
+    return {
+      value: expr.value,
+      label: resolvedLabel,
+      defaultLabel: expr.label,
+      isRenamed: resolvedLabel !== expr.label,
+      isCustom: false,
+      imageUrl:
+        expr.value === 'normal'
+          ? character.imageUrl || ''
+          : character.expressionImages?.[expr.value] || '',
+    };
+  });
 
   const customs: CharacterExpressionOption[] = (character.customExpressions ?? []).map((ce) => ({
     value: ce.id,
@@ -208,6 +264,7 @@ export interface VNDialogueLine {
   featuredImagePosition?: CharacterPosition;
   soundEffect?: DialogueSfx;
   customSfxUrl?: string; // Optional custom audio SFX URL (GitHub raw, /sfx/, Google Drive, or https://)
+  sfxVolume?: number; // Optional per-dialogue SFX volume override (0-100), defaults to project.defaultSfxVolume
 }
 
 export interface VNChapter {
@@ -229,6 +286,7 @@ export interface VNScene {
   isEnding?: boolean;
   endingTitle?: string;
   musicUrl?: string;
+  musicVolume?: number; // Optional per-scene BGM volume override (0-100), defaults to project.defaultBgmVolume
 }
 
 export interface VNProject {
@@ -239,6 +297,8 @@ export interface VNProject {
   coverBackgroundId: string;
   coverVideoUrl?: string;
   wattpadUrl?: string;
+  defaultBgmVolume?: number; // Creator default BGM volume (0-100), defaults to 45
+  defaultSfxVolume?: number; // Creator default SFX volume (0-100), defaults to 75
   startSceneId: string;
   chapters?: VNChapter[];
   characters: VNCharacter[];

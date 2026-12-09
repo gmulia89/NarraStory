@@ -135,6 +135,7 @@ class VNSoundEngine {
   public playCustomSfx(
     rawUrl: string | undefined | null,
     forcePlay = false,
+    volumePercent = 75,
   ): Promise<{ ok: boolean; error?: string }> {
     const trimmed = (rawUrl ?? '').trim();
     if (!trimmed || typeof window === 'undefined') {
@@ -142,6 +143,12 @@ class VNSoundEngine {
     }
     if (!this.enabled && !forcePlay) {
       return Promise.resolve({ ok: false });
+    }
+
+    const safeVolume = Math.max(0, Math.min(1, Number(volumePercent) / 100));
+    if (safeVolume <= 0 && !forcePlay) {
+      this.stopDialogueSfx();
+      return Promise.resolve({ ok: true });
     }
 
     const candidates = getAudioPlaybackCandidates(trimmed);
@@ -159,7 +166,7 @@ class VNSoundEngine {
     return new Promise((resolve) => {
       const audio = new Audio();
       audio.loop = false;
-      audio.volume = 0.72;
+      audio.volume = safeVolume;
       audio.preload = 'auto';
       this.activeCustomAudio = audio;
 
@@ -313,15 +320,25 @@ class VNSoundEngine {
   /**
    * Plays a procedural opening dialogue sound effect (zero external files, zero server load).
    */
-  public playDialogueSfx(sfx: DialogueSfx | undefined, forcePlay = false) {
+  public playDialogueSfx(
+    sfx: DialogueSfx | undefined,
+    forcePlay = false,
+    volumePercent = 75,
+  ) {
     if (!sfx || sfx === 'none') return;
+    const clampedPct = Math.max(0, Math.min(100, Number(volumePercent)));
+    if (clampedPct <= 0) {
+      this.stopDialogueSfx();
+      return;
+    }
     const ctx = this.getContext(forcePlay);
     if (!ctx) return;
 
     this.stopDialogueSfx();
 
     const master = ctx.createGain();
-    master.gain.setValueAtTime(0.85, ctx.currentTime);
+    const gainValue = Math.max(0.0001, Math.min(1.15, (clampedPct / 100) * 1.13));
+    master.gain.setValueAtTime(gainValue, ctx.currentTime);
     master.connect(ctx.destination);
     this.activeSfxMaster = master;
 

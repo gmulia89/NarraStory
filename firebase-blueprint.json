@@ -53,6 +53,14 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "defaultBgmVolume": {
+          "type": "integer",
+          "description": "Creator-configured default BGM volume percentage (0-100) for the novel."
+        },
+        "defaultSfxVolume": {
+          "type": "integer",
+          "description": "Creator-configured default SFX volume percentage (0-100) for the novel."
+        },
         "status": {
           "type": "string",
           "enum": ["published", "unlisted"]
@@ -193,6 +201,10 @@
         "musicUrl": {
           "type": "string",
           "maxLength": 600
+        },
+        "musicVolume": {
+          "type": "integer",
+          "description": "Optional per-scene BGM volume override percentage (0-100)."
         },
         "createdAt": {
           "type": "string",

@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Heart,
   ListOrdered,
+  Loader2,
   Music,
   Pause,
   Play,
@@ -25,6 +26,7 @@ import {
 import {
   countCoverCharacters,
   groupScenesByChapter,
+  resolveSceneBgmVolume,
   type VNBacklogEntry,
   type VNChoice,
   type VNProject,
@@ -32,6 +34,11 @@ import {
 } from '../types/vn';
 import { VNStage, type TextSpeed, type VNStageHandle } from './VNStage';
 import { vnSound } from '../utils/soundFx';
+import {
+  isScenePreloaded,
+  preloadSceneAssets,
+  preloadUpcomingScenes,
+} from '../utils/assetPreloader';
 import { signInWithGoogle } from '../firebase';
 import {
   buildShareUrl,
@@ -133,6 +140,19 @@ export function VNPlayer({
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  // Smart per-scene asset preloading state
+  const [readySceneId, setReadySceneId] = useState<string | null>(null);
+  const [scenePreload, setScenePreload] = useState<{
+    sceneId: string;
+    sceneTitle: string;
+    loaded: number;
+    total: number;
+    percent: number;
+    label: string;
+    allowSkip: boolean;
+  } | null>(null);
+  const preloadAbortRef = useRef<AbortController | null>(null);
+
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
   const bgmSessionRef = useRef<number>(0);
   const bgmTrackKeyRef = useRef<string>('');
@@ -206,6 +226,97 @@ export function VNPlayer({
 
   const activeSceneMusicUrl = (currentScene?.musicUrl ?? '').trim();
   const hasSceneMusic = activeSceneMusicUrl.length > 0;
+  const effectiveBgmVolume = useMemo(
+    () => resolveSceneBgmVolume(project, currentScene) / 100,
+    [project, currentScene],
+  );
+
+  const currentSceneKey = currentScene ? `${project.id}::${currentScene.id}` : null;
+
+  // Determine synchronously if current scene assets need preloading before showing stage
+  const isWaitingForAssets = Boolean(
+    gameState === 'PLAYING' &&
+      currentScene &&
+      currentSceneKey &&
+      readySceneId !== currentSceneKey &&
+      !isScenePreloaded(project, currentScene),
+  );
+
+  const handleSkipPreload = useCallback(() => {
+    preloadAbortRef.current?.abort();
+    preloadAbortRef.current = null;
+    if (currentSceneKey) {
+      setReadySceneId(currentSceneKey);
+    }
+    setScenePreload(null);
+  }, [currentSceneKey]);
+
+  // Preload active scene images + BGM before revealing stage, then silently warm up upcoming scenes
+  useEffect(() => {
+    preloadAbortRef.current?.abort();
+    preloadAbortRef.current = null;
+
+    if (gameState !== 'PLAYING' || !currentScene || !currentSceneKey) {
+      setScenePreload(null);
+      return;
+    }
+
+    if (readySceneId === currentSceneKey || isScenePreloaded(project, currentScene)) {
+      setReadySceneId(currentSceneKey);
+      setScenePreload(null);
+      preloadUpcomingScenes(project, currentScene);
+      return;
+    }
+
+    const controller = new AbortController();
+    preloadAbortRef.current = controller;
+
+    setScenePreload({
+      sceneId: currentScene.id,
+      sceneTitle: currentScene.title,
+      loaded: 0,
+      total: 1,
+      percent: 8,
+      label: 'Menyiapkan gambar & musik latar...',
+      allowSkip: false,
+    });
+
+    const skipTimer = window.setTimeout(() => {
+      if (!controller.signal.aborted) {
+        setScenePreload((prev) =>
+          prev && prev.sceneId === currentScene.id ? { ...prev, allowSkip: true } : prev,
+        );
+      }
+    }, 3800);
+
+    void preloadSceneAssets(project, currentScene, {
+      signal: controller.signal,
+      timeoutMs: 7000,
+      onProgress: (progress) => {
+        if (controller.signal.aborted) return;
+        setScenePreload((prev) => ({
+          sceneId: currentScene.id,
+          sceneTitle: currentScene.title,
+          loaded: progress.loaded,
+          total: progress.total,
+          percent: Math.max(8, progress.percent),
+          label: progress.label,
+          allowSkip: prev?.allowSkip ?? false,
+        }));
+      },
+    }).finally(() => {
+      window.clearTimeout(skipTimer);
+      if (controller.signal.aborted) return;
+      setReadySceneId(currentSceneKey);
+      setScenePreload(null);
+      preloadUpcomingScenes(project, currentScene);
+    });
+
+    return () => {
+      window.clearTimeout(skipTimer);
+      controller.abort();
+    };
+  }, [gameState, currentScene, currentSceneKey, project, readySceneId]);
 
   const disposeBgmAudio = useCallback(() => {
     bgmSessionRef.current += 1;
@@ -224,6 +335,13 @@ export function VNPlayer({
       disposeBgmAudio();
     };
   }, [disposeBgmAudio]);
+
+  // Keep live BGM audio volume synchronized with creator's per-scene / default novel volume
+  useEffect(() => {
+    if (bgmAudioRef.current) {
+      bgmAudioRef.current.volume = effectiveBgmVolume;
+    }
+  }, [effectiveBgmVolume]);
 
   // Synchronize per-scene background music with gameState, active scene, and user Pause/Play preference
   useEffect(() => {
@@ -246,7 +364,19 @@ export function VNPlayer({
       return;
     }
 
-    if (bgmTrackKeyRef.current !== activeSceneMusicUrl || !bgmAudioRef.current) {
+    const isSameTrackAlreadyLoaded =
+      bgmTrackKeyRef.current === activeSceneMusicUrl && Boolean(bgmAudioRef.current);
+
+    // Wait until scene preloading finishes before starting a brand-new BGM track
+    if (isWaitingForAssets && !isSameTrackAlreadyLoaded) {
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+      }
+      setMusicPlaying(false);
+      return;
+    }
+
+    if (!isSameTrackAlreadyLoaded) {
       disposeBgmAudio();
       const sessionId = ++bgmSessionRef.current;
       bgmTrackKeyRef.current = activeSceneMusicUrl;
@@ -256,7 +386,7 @@ export function VNPlayer({
 
       const audio = new Audio();
       audio.loop = true;
-      audio.volume = 0.45;
+      audio.volume = effectiveBgmVolume;
       audio.preload = 'auto';
 
       audio.addEventListener('playing', () => {
@@ -296,6 +426,8 @@ export function VNPlayer({
     }
 
     const audio = bgmAudioRef.current;
+    if (!audio) return;
+    audio.volume = effectiveBgmVolume;
 
     if (musicPausedByUser) {
       audio.pause();
@@ -306,7 +438,14 @@ export function VNPlayer({
         setMusicPlaying(false);
       });
     }
-  }, [gameState, activeSceneMusicUrl, musicPausedByUser, disposeBgmAudio]);
+  }, [
+    gameState,
+    activeSceneMusicUrl,
+    musicPausedByUser,
+    isWaitingForAssets,
+    effectiveBgmVolume,
+    disposeBgmAudio,
+  ]);
 
   // If autoplay was initially blocked before first click, start BGM smoothly on user interaction
   const ensureMusicStartedIfAllowed = useCallback(() => {
@@ -509,7 +648,14 @@ export function VNPlayer({
 
   // Keyboard shortcuts during Playing mode
   useEffect(() => {
-    if (gameState !== 'PLAYING' || showBacklog || saveModalMode || showChaptersModal) return;
+    if (
+      gameState !== 'PLAYING' ||
+      isWaitingForAssets ||
+      showBacklog ||
+      saveModalMode ||
+      showChaptersModal
+    )
+      return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -553,6 +699,7 @@ export function VNPlayer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     gameState,
+    isWaitingForAssets,
     showBacklog,
     saveModalMode,
     showChaptersModal,
@@ -1027,35 +1174,99 @@ export function VNPlayer({
         {/* PLAYING STATE */}
         {gameState === 'PLAYING' && currentScene && (
           <div className="relative">
-            <VNStage
-              ref={stageRef}
-              scene={currentScene}
-              line={currentLine}
-              lineIndex={lineIndex}
-              totalLines={currentScene.lines.length}
-              characters={project.characters}
-              backgrounds={project.backgrounds}
-              showChoices={showChoices}
-              hideUi={hideUi}
-              textSpeed={textSpeed}
-              autoPlay={autoPlay}
-              soundEnabled={soundEnabled}
-              canGoNext={true}
-              nextButtonLabel={nextLabel}
-              onAdvance={handleAdvance}
-              onSelectChoice={handleSelectChoice}
-            />
-
-            {/* Floating unhide button when UI is hidden */}
-            {hideUi && (
-              <button
-                type="button"
-                onClick={() => setHideUi(false)}
-                className="absolute top-4 right-4 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0E1117]/85 hover:bg-[#171D28] border border-white/15 text-xs font-medium text-white transition-colors"
+            {isWaitingForAssets ? (
+              <div
+                className="relative w-full min-h-[340px] sm:min-h-[420px] md:aspect-video bg-[#0B0E14] flex flex-col items-center justify-center p-6 sm:p-10 text-center"
+                role="status"
+                aria-live="polite"
+                aria-label="Memuat aset cerita"
               >
-                <Eye className="w-3.5 h-3.5" />
-                <span>Tampilkan Dialog</span>
-              </button>
+                <div className="w-full max-w-sm space-y-5 animate-vn-fade">
+                  <div className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-white/6 border border-white/10 mx-auto">
+                    <Loader2 className="w-5 h-5 text-[#E8B86D] animate-spin" />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {currentChapter && (
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-[#E8B86D]">
+                        {currentChapter.title}
+                      </p>
+                    )}
+                    <h2
+                      className="text-lg sm:text-xl font-semibold text-white truncate"
+                      style={{ fontFamily: 'var(--font-display)' }}
+                    >
+                      {scenePreload?.sceneTitle ?? currentScene.title}
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      {scenePreload?.label ?? 'Menyiapkan gambar & musik latar...'}
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#E8B86D] to-[#DC4C3E] transition-all duration-300 ease-out"
+                        style={{ width: `${scenePreload?.percent ?? 12}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
+                      <span>
+                        {scenePreload && scenePreload.total > 0
+                          ? `${scenePreload.loaded}/${scenePreload.total} aset`
+                          : 'Memuat...'}
+                      </span>
+                      <span className="text-slate-200">{scenePreload?.percent ?? 12}%</span>
+                    </div>
+                  </div>
+
+                  {scenePreload?.allowSkip && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={handleSkipPreload}
+                        className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-medium text-slate-200 transition-colors"
+                      >
+                        Lanjut Tanpa Menunggu
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <VNStage
+                  ref={stageRef}
+                  scene={currentScene}
+                  line={currentLine}
+                  lineIndex={lineIndex}
+                  totalLines={currentScene.lines.length}
+                  characters={project.characters}
+                  backgrounds={project.backgrounds}
+                  showChoices={showChoices}
+                  hideUi={hideUi}
+                  textSpeed={textSpeed}
+                  autoPlay={autoPlay}
+                  soundEnabled={soundEnabled}
+                  defaultSfxVolume={project.defaultSfxVolume}
+                  canGoNext={true}
+                  nextButtonLabel={nextLabel}
+                  onAdvance={handleAdvance}
+                  onSelectChoice={handleSelectChoice}
+                />
+
+                {/* Floating unhide button when UI is hidden */}
+                {hideUi && (
+                  <button
+                    type="button"
+                    onClick={() => setHideUi(false)}
+                    className="absolute top-4 right-4 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0E1117]/85 hover:bg-[#171D28] border border-white/15 text-xs font-medium text-white transition-colors"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Tampilkan Dialog</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}

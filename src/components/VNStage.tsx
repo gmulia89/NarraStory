@@ -3,6 +3,7 @@ import { ChevronDown, ImageOff, Play, Sparkles, X } from 'lucide-react';
 import {
   isBuiltinExpression,
   resolveCharacterImage,
+  resolveLineSfxVolume,
   type BackgroundFilter,
   type BuiltinCharacterExpression,
   type CharacterPosition,
@@ -500,6 +501,7 @@ interface VNStageProps {
   textSpeed?: TextSpeed;
   autoPlay?: boolean;
   soundEnabled?: boolean;
+  defaultSfxVolume?: number;
   compact?: boolean;
   canGoNext: boolean;
   nextButtonLabel?: string;
@@ -521,6 +523,7 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
     textSpeed = 'normal',
     autoPlay = false,
     soundEnabled = true,
+    defaultSfxVolume,
     compact = false,
     canGoNext,
     nextButtonLabel = 'Lanjut',
@@ -578,18 +581,19 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
   // Play optional opening dialogue sound effect (custom audio takes priority over built-in preset)
   useEffect(() => {
     if (compact || !soundEnabled) return;
+    const effectiveSfxVolume = resolveLineSfxVolume({ defaultSfxVolume }, line);
     const customUrl = line?.customSfxUrl?.trim();
     if (customUrl) {
-      void vnSound.playCustomSfx(customUrl);
+      void vnSound.playCustomSfx(customUrl, false, effectiveSfxVolume);
       return;
     }
     const sfx = line?.soundEffect;
     if (sfx && sfx !== 'none') {
-      vnSound.playDialogueSfx(sfx);
+      vnSound.playDialogueSfx(sfx, false, effectiveSfxVolume);
     } else {
       vnSound.stopDialogueSfx();
     }
-  }, [line?.id, line?.soundEffect, line?.customSfxUrl, soundEnabled, compact]);
+  }, [line?.id, line?.soundEffect, line?.customSfxUrl, line?.sfxVolume, defaultSfxVolume, soundEnabled, compact]);
 
   // Ensure any lingering ambient SFX stops cleanly when leaving stage
   useEffect(() => {

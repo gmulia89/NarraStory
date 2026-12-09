@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import {
   collection,
+  deleteField,
   doc,
   documentId,
   getDoc,
@@ -17,10 +18,13 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CHARACTER_EXPRESSIONS,
+  DEFAULT_BGM_VOLUME,
+  DEFAULT_SFX_VOLUME,
   DIALOGUE_SFX_OPTIONS,
   MAX_CUSTOM_EXPRESSIONS,
   MAX_EXPRESSION_LABEL_LENGTH,
   STAGE_EFFECTS,
+  clampVolumePercent,
   countCoverCharacters,
   isBuiltinExpression,
   type BackgroundFilter,
@@ -65,6 +69,8 @@ export interface PublishedNovelSummary {
   wattpadUrl?: string;
   coverBackgroundId: string;
   startSceneId: string;
+  defaultBgmVolume?: number;
+  defaultSfxVolume?: number;
   status: PublishVisibility;
   sceneCount: number;
   characterCount: number;
@@ -429,6 +435,19 @@ export async function publishNovelProject(
     }
     customExprIdMapByChar.set(cleanCharId, exprIdMap);
 
+    const sanitizedExpressionLabels: Partial<Record<BuiltinCharacterExpression, string>> = {};
+    if (ch.expressionLabels && typeof ch.expressionLabels === 'object') {
+      for (const expr of CHARACTER_EXPRESSIONS) {
+        const rawLabel = ch.expressionLabels[expr.value];
+        if (typeof rawLabel === 'string') {
+          const cleanLabel = clampString(rawLabel, MAX_EXPRESSION_LABEL_LENGTH);
+          if (cleanLabel && cleanLabel !== expr.label) {
+            sanitizedExpressionLabels[expr.value] = cleanLabel;
+          }
+        }
+      }
+    }
+
     return {
       id: cleanCharId,
       name: clampString(ch.name, 60, `Karakter ${idx + 1}`),
@@ -436,6 +455,7 @@ export async function publishNovelProject(
       color: clampString(ch.color, 20, '#E8B86D'),
       imageUrl: imgRes.url,
       expressionImages: sanitizedExpressions,
+      expressionLabels: sanitizedExpressionLabels,
       customExpressions: sanitizedCustomExpressions,
       spriteMode: ch.spriteMode,
       category: ch.category === 'special_image' ? 'special_image' : 'character',
@@ -468,6 +488,8 @@ export async function publishNovelProject(
 
   const startSceneId =
     sceneIdMap.get(project.startSceneId) ?? sceneIdMap.get(limitedScenes[0].id) ?? 'scene-1';
+  const defaultBgmVolume = clampVolumePercent(project.defaultBgmVolume, DEFAULT_BGM_VOLUME);
+  const defaultSfxVolume = clampVolumePercent(project.defaultSfxVolume, DEFAULT_SFX_VOLUME);
 
   const novelPath = `novels/${novelId}`;
   const novelRef = doc(db, 'novels', novelId);
@@ -540,6 +562,9 @@ export async function publishNovelProject(
           featuredImagePosition: safePosition,
           soundEffect: safeSfx,
           customSfxUrl: sanitizeAudioUrl(ln.customSfxUrl),
+          ...(typeof ln.sfxVolume === 'number' && Number.isFinite(ln.sfxVolume)
+            ? { sfxVolume: clampVolumePercent(ln.sfxVolume, DEFAULT_SFX_VOLUME) }
+            : {}),
         };
       });
 
@@ -553,6 +578,8 @@ export async function publishNovelProject(
         wattpadUrl,
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
+        defaultBgmVolume,
+        defaultSfxVolume,
         status: options.status,
         sceneCount: limitedScenes.length,
         characterCount: countCoverCharacters(sanitizedChars),
@@ -585,7 +612,12 @@ export async function publishNovelProject(
         const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
         const mappedChapterId = sc.chapterId ? chapterIdMap.get(sc.chapterId) ?? '' : '';
         const resolvedBgId = sc.backgroundId || coverBg?.id || '';
-        const payload = {
+        const hasCustomMusicVolume =
+          typeof sc.musicVolume === 'number' && Number.isFinite(sc.musicVolume);
+        const cleanMusicVolume = hasCustomMusicVolume
+          ? clampVolumePercent(sc.musicVolume, DEFAULT_BGM_VOLUME)
+          : undefined;
+        const basePayload = {
           order: idx,
           title: clampString(sc.title, 120, `Babak ${idx + 1}`),
           chapterId: mappedChapterId,
@@ -608,13 +640,17 @@ export async function publishNovelProject(
         };
 
         if (remoteCreatedMap.has(sId)) {
-          batch.update(sceneRef, payload);
+          batch.update(sceneRef, {
+            ...basePayload,
+            musicVolume: hasCustomMusicVolume ? cleanMusicVolume : deleteField(),
+          });
         } else {
           batch.set(sceneRef, {
             id: sId,
             novelId,
             ownerId: user.uid,
-            ...payload,
+            ...basePayload,
+            ...(hasCustomMusicVolume ? { musicVolume: cleanMusicVolume } : {}),
             createdAt: serverTimestamp(),
           });
         }
@@ -631,6 +667,8 @@ export async function publishNovelProject(
         wattpadUrl,
         coverBackgroundId: coverBg?.id ?? '',
         startSceneId,
+        defaultBgmVolume,
+        defaultSfxVolume,
         status: options.status,
         sceneCount: limitedScenes.length,
         characterCount: countCoverCharacters(sanitizedChars),
@@ -652,6 +690,8 @@ export async function publishNovelProject(
         const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
         const mappedChapterId = sc.chapterId ? chapterIdMap.get(sc.chapterId) ?? '' : '';
         const resolvedBgId = sc.backgroundId || coverBg?.id || '';
+        const hasCustomMusicVolume =
+          typeof sc.musicVolume === 'number' && Number.isFinite(sc.musicVolume);
         batch.set(sceneRef, {
           id: sId,
           novelId,
@@ -674,6 +714,9 @@ export async function publishNovelProject(
           isEnding: Boolean(sc.isEnding),
           endingTitle: clampString(sc.endingTitle, 120),
           musicUrl: sanitizeAudioUrl(sc.musicUrl),
+          ...(hasCustomMusicVolume
+            ? { musicVolume: clampVolumePercent(sc.musicVolume, DEFAULT_BGM_VOLUME) }
+            : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -791,6 +834,10 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
       isEnding: Boolean(s.isEnding),
       endingTitle: s.endingTitle || undefined,
       musicUrl: s.musicUrl || undefined,
+      musicVolume:
+        typeof s.musicVolume === 'number' && Number.isFinite(s.musicVolume)
+          ? clampVolumePercent(s.musicVolume, DEFAULT_BGM_VOLUME)
+          : undefined,
     }));
 
     const project: VNProject = {
@@ -802,6 +849,14 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
       coverVideoUrl: sanitizeYouTubeCoverUrl(summary.coverVideoUrl) || undefined,
       wattpadUrl: sanitizeWattpadUrl(summary.wattpadUrl) || undefined,
       startSceneId: summary.startSceneId,
+      defaultBgmVolume:
+        typeof summary.defaultBgmVolume === 'number' && Number.isFinite(summary.defaultBgmVolume)
+          ? clampVolumePercent(summary.defaultBgmVolume, DEFAULT_BGM_VOLUME)
+          : undefined,
+      defaultSfxVolume:
+        typeof summary.defaultSfxVolume === 'number' && Number.isFinite(summary.defaultSfxVolume)
+          ? clampVolumePercent(summary.defaultSfxVolume, DEFAULT_SFX_VOLUME)
+          : undefined,
       chapters: Array.isArray(summary.chapters) ? summary.chapters : [],
       characters: summary.characters ?? [],
       backgrounds: summary.backgrounds ?? [],

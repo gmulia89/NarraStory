@@ -72,7 +72,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'authorName', 'title', 'subtitle', 'coverImageUrl',
-          'coverVideoUrl', 'wattpadUrl', 'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
+          'coverVideoUrl', 'wattpadUrl', 'coverBackgroundId', 'startSceneId',
+          'defaultBgmVolume', 'defaultSfxVolume', 'status', 'sceneCount',
           'characterCount', 'chapters', 'characters', 'backgrounds', 'likesCount',
           'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey',
           'createdAt', 'updatedAt'
@@ -89,6 +90,8 @@ service cloud.firestore {
         && (!('wattpadUrl' in data) || isBoundedString(data.wattpadUrl, 0, 600))
         && isValidOptionalId(data.coverBackgroundId)
         && isValidId(data.startSceneId)
+        && (!('defaultBgmVolume' in data) || (data.defaultBgmVolume is int && data.defaultBgmVolume >= 0 && data.defaultBgmVolume <= 100))
+        && (!('defaultSfxVolume' in data) || (data.defaultSfxVolume is int && data.defaultSfxVolume >= 0 && data.defaultSfxVolume <= 100))
         && data.status in ['published', 'unlisted']
         && data.sceneCount is int && data.sceneCount >= 1 && data.sceneCount <= 100
         && data.characterCount is int && data.characterCount >= 0 && data.characterCount <= 20
@@ -113,7 +116,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'novelId', 'ownerId', 'order', 'title', 'chapterId', 'backgroundId',
           'backgroundFilter', 'transition', 'lines', 'choices', 'nextSceneId',
-          'isEnding', 'endingTitle', 'musicUrl', 'createdAt', 'updatedAt'
+          'isEnding', 'endingTitle', 'musicUrl', 'musicVolume', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == sceneId
@@ -133,6 +136,7 @@ service cloud.firestore {
         && data.isEnding is bool
         && isBoundedString(data.endingTitle, 0, 120)
         && (!('musicUrl' in data) || isBoundedString(data.musicUrl, 0, 600))
+        && (!('musicVolume' in data) || (data.musicVolume is int && data.musicVolume >= 0 && data.musicVolume <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -206,7 +210,8 @@ service cloud.firestore {
             && existing().ownerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'authorName', 'title', 'subtitle', 'coverImageUrl', 'coverVideoUrl',
-              'wattpadUrl', 'coverBackgroundId', 'startSceneId', 'status', 'sceneCount',
+              'wattpadUrl', 'coverBackgroundId', 'startSceneId', 'defaultBgmVolume',
+              'defaultSfxVolume', 'status', 'sceneCount',
               'characterCount', 'chapters', 'characters', 'backgrounds', 'updatedAt',
               'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey'
             ])
@@ -325,7 +330,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'order', 'title', 'chapterId', 'backgroundId', 'backgroundFilter', 'transition',
-            'lines', 'choices', 'nextSceneId', 'isEnding', 'endingTitle', 'musicUrl', 'updatedAt'
+            'lines', 'choices', 'nextSceneId', 'isEnding', 'endingTitle', 'musicUrl',
+            'musicVolume', 'updatedAt'
           ])
           && parentNovelExists()
           && parentNovel().ownerId == request.auth.uid;

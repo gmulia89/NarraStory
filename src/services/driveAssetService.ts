@@ -1,5 +1,10 @@
 import { clearDriveAccessToken, getDriveAccessToken } from '../firebase';
-import type { BuiltinCharacterExpression, VNProject } from '../types/vn';
+import {
+  getBuiltinExpressionLabel,
+  isBuiltinExpression,
+  type BuiltinCharacterExpression,
+  type VNProject,
+} from '../types/vn';
 import {
   convertGitHubToRawUrl,
   extractGoogleDriveFileId,
@@ -696,14 +701,23 @@ export function scanExternalAssetsForSync(
 
   // 1. Characters & expressions -> Karakter
   for (const char of project.characters) {
-    register(char.imageUrl, 'karakter', `Karakter: ${char.name} (Normal)`, `${char.name}-normal`);
+    const normalLabel = getBuiltinExpressionLabel(char, 'normal');
+    register(
+      char.imageUrl,
+      'karakter',
+      `Karakter: ${char.name} (${normalLabel})`,
+      `${char.name}-${normalLabel}`,
+    );
     if (char.expressionImages) {
       for (const [expr, url] of Object.entries(char.expressionImages)) {
+        const exprLabel = isBuiltinExpression(expr)
+          ? getBuiltinExpressionLabel(char, expr)
+          : expr;
         register(
           url,
           'karakter',
-          `Karakter: ${char.name} (${expr})`,
-          `${char.name}-${expr}`,
+          `Karakter: ${char.name} (${exprLabel})`,
+          `${char.name}-${exprLabel}`,
         );
       }
     }
