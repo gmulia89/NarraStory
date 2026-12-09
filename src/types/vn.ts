@@ -1,6 +1,6 @@
 export type CharacterPosition = 'left' | 'center' | 'right';
 
-export type CharacterExpression =
+export type BuiltinCharacterExpression =
   | 'normal'
   | 'senang'
   | 'terkejut'
@@ -9,7 +9,18 @@ export type CharacterExpression =
   | 'marah'
   | 'malu';
 
-export const CHARACTER_EXPRESSIONS: { value: CharacterExpression; label: string }[] = [
+export type CharacterExpression = BuiltinCharacterExpression | (string & {});
+
+export interface VNCustomExpression {
+  id: string;
+  label: string;
+  imageUrl: string;
+}
+
+export const MAX_CUSTOM_EXPRESSIONS = 20;
+export const MAX_EXPRESSION_LABEL_LENGTH = 40;
+
+export const CHARACTER_EXPRESSIONS: { value: BuiltinCharacterExpression; label: string }[] = [
   { value: 'normal', label: 'Normal' },
   { value: 'senang', label: 'Senang' },
   { value: 'sedih', label: 'Sedih' },
@@ -18,6 +29,18 @@ export const CHARACTER_EXPRESSIONS: { value: CharacterExpression; label: string 
   { value: 'marah', label: 'Marah' },
   { value: 'malu', label: 'Malu' },
 ];
+
+export function isBuiltinExpression(expr: string): expr is BuiltinCharacterExpression {
+  return (
+    expr === 'normal' ||
+    expr === 'senang' ||
+    expr === 'terkejut' ||
+    expr === 'serius' ||
+    expr === 'sedih' ||
+    expr === 'marah' ||
+    expr === 'malu'
+  );
+}
 
 export type SpriteDisplayMode = 'cutout' | 'framed' | 'transparent';
 
@@ -89,9 +112,40 @@ export interface VNCharacter {
   role: string;
   color: string;
   imageUrl: string;
-  expressionImages?: Partial<Record<CharacterExpression, string>>;
+  expressionImages?: Partial<Record<BuiltinCharacterExpression, string>>;
+  customExpressions?: VNCustomExpression[];
   spriteMode: SpriteDisplayMode;
   category?: CharacterCategory;
+}
+
+export interface CharacterExpressionOption {
+  value: CharacterExpression;
+  label: string;
+  isCustom: boolean;
+  imageUrl: string;
+}
+
+export function getCharacterExpressionOptions(
+  character: VNCharacter,
+): CharacterExpressionOption[] {
+  const builtins: CharacterExpressionOption[] = CHARACTER_EXPRESSIONS.map((expr) => ({
+    value: expr.value,
+    label: expr.label,
+    isCustom: false,
+    imageUrl:
+      expr.value === 'normal'
+        ? character.imageUrl || ''
+        : character.expressionImages?.[expr.value] || '',
+  }));
+
+  const customs: CharacterExpressionOption[] = (character.customExpressions ?? []).map((ce) => ({
+    value: ce.id,
+    label: ce.label,
+    isCustom: true,
+    imageUrl: ce.imageUrl || '',
+  }));
+
+  return [...builtins, ...customs];
 }
 
 export function isCharacterCountedInCover(character: VNCharacter): boolean {
@@ -107,9 +161,15 @@ export function resolveCharacterImage(
   expression: CharacterExpression = 'normal',
 ): { url: string; isCustomExpression: boolean } {
   if (expression !== 'normal') {
-    const customUrl = character.expressionImages?.[expression]?.trim();
-    if (customUrl) {
-      return { url: customUrl, isCustomExpression: true };
+    const customMatch = character.customExpressions?.find((ce) => ce.id === expression);
+    if (customMatch?.imageUrl?.trim()) {
+      return { url: customMatch.imageUrl.trim(), isCustomExpression: true };
+    }
+    const presetUrl = isBuiltinExpression(expression)
+      ? character.expressionImages?.[expression]?.trim()
+      : undefined;
+    if (presetUrl) {
+      return { url: presetUrl, isCustomExpression: true };
     }
   }
   return { url: character.imageUrl, isCustomExpression: false };

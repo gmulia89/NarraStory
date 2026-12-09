@@ -1841,26 +1841,56 @@ export function ScriptStudio({
                                   ))}
                                 </div>
 
-                                <select
-                                  value={sc.expression}
-                                  onChange={(e) =>
-                                    handleUpdateStageChar(sc.characterId, {
-                                      expression: e.target.value as CharacterExpression,
-                                    })
-                                  }
-                                  className="rounded-md bg-[#0E1117] border border-white/10 px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-[#DC4C3E]"
-                                >
-                                  {CHARACTER_EXPRESSIONS.map((ex) => {
-                                    const hasCustomPhoto =
-                                      ex.value !== 'normal' &&
-                                      Boolean(char.expressionImages?.[ex.value]?.trim());
-                                    return (
-                                      <option key={ex.value} value={ex.value}>
-                                        {hasCustomPhoto ? `${ex.label} · Foto khusus` : ex.label}
-                                      </option>
-                                    );
-                                  })}
-                                </select>
+                                {(() => {
+                                  const customExprs = char.customExpressions ?? [];
+                                  const isValidExpr =
+                                    CHARACTER_EXPRESSIONS.some((ex) => ex.value === sc.expression) ||
+                                    customExprs.some((ce) => ce.id === sc.expression);
+                                  const selectValue = isValidExpr ? sc.expression : 'normal';
+                                  const renderBuiltinOptions = () =>
+                                    CHARACTER_EXPRESSIONS.map((ex) => {
+                                      const hasCustomPhoto =
+                                        ex.value !== 'normal' &&
+                                        Boolean(char.expressionImages?.[ex.value]?.trim());
+                                      return (
+                                        <option key={ex.value} value={ex.value}>
+                                          {hasCustomPhoto ? `${ex.label} · Foto khusus` : ex.label}
+                                        </option>
+                                      );
+                                    });
+
+                                  return (
+                                    <select
+                                      value={selectValue}
+                                      onChange={(e) =>
+                                        handleUpdateStageChar(sc.characterId, {
+                                          expression: e.target.value as CharacterExpression,
+                                        })
+                                      }
+                                      className="rounded-md bg-[#0E1117] border border-white/10 px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-[#DC4C3E] max-w-[180px]"
+                                    >
+                                      {customExprs.length > 0 ? (
+                                        <>
+                                          <optgroup label="Ekspresi Bawaan">
+                                            {renderBuiltinOptions()}
+                                          </optgroup>
+                                          <optgroup label="Ekspresi Kustom">
+                                            {customExprs.map((ce) => {
+                                              const hasPhoto = Boolean(ce.imageUrl?.trim());
+                                              return (
+                                                <option key={ce.id} value={ce.id}>
+                                                  {hasPhoto ? `${ce.label} · Foto khusus` : ce.label}
+                                                </option>
+                                              );
+                                            })}
+                                          </optgroup>
+                                        </>
+                                      ) : (
+                                        renderBuiltinOptions()
+                                      )}
+                                    </select>
+                                  );
+                                })()}
 
                                 <button
                                   type="button"

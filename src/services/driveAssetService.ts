@@ -1,5 +1,5 @@
 import { clearDriveAccessToken, getDriveAccessToken } from '../firebase';
-import type { CharacterExpression, VNProject } from '../types/vn';
+import type { BuiltinCharacterExpression, VNProject } from '../types/vn';
 import {
   convertGitHubToRawUrl,
   extractGoogleDriveFileId,
@@ -707,6 +707,16 @@ export function scanExternalAssetsForSync(
         );
       }
     }
+    if (char.customExpressions) {
+      for (const ce of char.customExpressions) {
+        register(
+          ce.imageUrl,
+          'karakter',
+          `Karakter: ${char.name} (${ce.label})`,
+          `${char.name}-${ce.label}`,
+        );
+      }
+    }
   }
 
   // 2. Backgrounds -> Latar
@@ -816,7 +826,7 @@ export function applySyncedUrlReplacements(
     ...project,
     updatedAt: new Date().toISOString(),
     characters: project.characters.map((char) => {
-      const nextExprs: Partial<Record<CharacterExpression, string>> | undefined =
+      const nextExprs: Partial<Record<BuiltinCharacterExpression, string>> | undefined =
         char.expressionImages
           ? Object.fromEntries(
               Object.entries(char.expressionImages).map(([expr, url]) => [
@@ -825,10 +835,17 @@ export function applySyncedUrlReplacements(
               ]),
             )
           : undefined;
+      const nextCustomExprs = char.customExpressions
+        ? char.customExpressions.map((ce) => ({
+            ...ce,
+            imageUrl: replaceIfMatched(ce.imageUrl, 'karakter') ?? ce.imageUrl,
+          }))
+        : undefined;
       return {
         ...char,
         imageUrl: replaceIfMatched(char.imageUrl, 'karakter') ?? char.imageUrl,
         expressionImages: nextExprs,
+        customExpressions: nextCustomExprs,
       };
     }),
     backgrounds: project.backgrounds.map((bg) => ({

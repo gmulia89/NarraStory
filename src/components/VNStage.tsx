@@ -1,9 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ImageOff, Play, Sparkles, X } from 'lucide-react';
 import {
+  isBuiltinExpression,
   resolveCharacterImage,
   type BackgroundFilter,
-  type CharacterExpression,
+  type BuiltinCharacterExpression,
   type CharacterPosition,
   type StageEffect,
   type VNBackground,
@@ -44,7 +45,7 @@ const BG_FILTER_CLASSES: Record<BackgroundFilter, string> = {
 };
 
 const EXPRESSION_META: Record<
-  CharacterExpression,
+  BuiltinCharacterExpression,
   { label: string; transformClass: string; filterClass: string }
 > = {
   normal: { label: 'Normal', transformClass: 'translate-y-0', filterClass: '' },
@@ -399,7 +400,9 @@ function StageSprite({
         ? 'right-[4%] sm:right-[8%] md:right-[10%]'
         : 'left-1/2 -translate-x-1/2';
 
-  const expr = EXPRESSION_META[stageChar.expression] ?? EXPRESSION_META.normal;
+  const expr = isBuiltinExpression(stageChar.expression)
+    ? EXPRESSION_META[stageChar.expression]
+    : EXPRESSION_META.normal;
   const activeFilterClass = isCustomExpression ? '' : expr.filterClass;
   const dimmed = anySpeakerActive && !isSpeaking;
 

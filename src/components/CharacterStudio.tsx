@@ -14,12 +14,17 @@ import {
 } from 'lucide-react';
 import {
   CHARACTER_EXPRESSIONS,
+  MAX_CUSTOM_EXPRESSIONS,
+  MAX_EXPRESSION_LABEL_LENGTH,
   countCoverCharacters,
+  getCharacterExpressionOptions,
+  isBuiltinExpression,
   isCharacterCountedInCover,
   type CharacterCategory,
   type CharacterExpression,
   type SpriteDisplayMode,
   type VNCharacter,
+  type VNCustomExpression,
   type VNProject,
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
@@ -46,15 +51,19 @@ const BUILTIN_PORTRAITS = [
 
 function countCharacterPhotos(char: VNCharacter): number {
   const base = char.imageUrl?.trim() ? 1 : 0;
-  const extras = Object.entries(char.expressionImages ?? {}).filter(
+  const presetExtras = Object.entries(char.expressionImages ?? {}).filter(
     ([key, val]) => key !== 'normal' && typeof val === 'string' && val.trim().length > 0,
   ).length;
-  return base + extras;
+  const customExtras = (char.customExpressions ?? []).filter(
+    (ce) => typeof ce.imageUrl === 'string' && ce.imageUrl.trim().length > 0,
+  ).length;
+  return base + presetExtras + customExtras;
 }
 
 function getSlotImageUrl(char: VNCharacter, expr: CharacterExpression): string {
   if (expr === 'normal') return char.imageUrl || '';
-  return char.expressionImages?.[expr] || '';
+  if (isBuiltinExpression(expr)) return char.expressionImages?.[expr] || '';
+  return char.customExpressions?.find((ce) => ce.id === expr)?.imageUrl || '';
 }
 
 export function CharacterStudio({
@@ -68,14 +77,28 @@ export function CharacterStudio({
   const [showDrivePicker, setShowDrivePicker] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [addingCustomExpr, setAddingCustomExpr] = useState(false);
+  const [newCustomLabel, setNewCustomLabel] = useState('');
+  const [customExprError, setCustomExprError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const driveConnected = useDriveConnected();
 
   const activeChar =
     project.characters.find((c) => c.id === selectedId) ?? project.characters[0] ?? null;
 
+  const activeExpressionOptions = activeChar ? getCharacterExpressionOptions(activeChar) : [];
   const activeExprMeta =
-    CHARACTER_EXPRESSIONS.find((e) => e.value === activeExpression) ?? CHARACTER_EXPRESSIONS[0];
+    activeExpressionOptions.find((e) => e.value === activeExpression) ??
+    activeExpressionOptions[0] ?? {
+      value: 'normal' as CharacterExpression,
+      label: 'Normal',
+      isCustom: false,
+      imageUrl: '',
+    };
+  const activeCustomExpr =
+    activeChar?.customExpressions?.find((ce) => ce.id === activeExpression) ?? null;
+  const customExprCount = activeChar?.customExpressions?.length ?? 0;
+  const canAddCustomExpr = customExprCount < MAX_CUSTOM_EXPRESSIONS;
 
   const updateChar = (id: string, patch: Partial<VNCharacter>) => {
     onUpdateProject((prev) => ({
@@ -103,24 +126,133 @@ export function CharacterStudio({
             spriteMode: nextSpriteMode ?? c.spriteMode,
           };
         }
-        const nextMap = { ...(c.expressionImages ?? {}) };
-        if (url.trim()) {
-          nextMap[expr] = url;
-        } else {
-          delete nextMap[expr];
+        if (isBuiltinExpression(expr)) {
+          const nextMap = { ...(c.expressionImages ?? {}) };
+          if (url.trim()) {
+            nextMap[expr] = url;
+          } else {
+            delete nextMap[expr];
+          }
+          return {
+            ...c,
+            expressionImages: nextMap,
+            spriteMode: nextSpriteMode ?? c.spriteMode,
+          };
         }
+        const nextCustom = (c.customExpressions ?? []).map((ce) =>
+          ce.id === expr ? { ...ce, imageUrl: url } : ce,
+        );
         return {
           ...c,
-          expressionImages: nextMap,
+          customExpressions: nextCustom,
           spriteMode: nextSpriteMode ?? c.spriteMode,
         };
       }),
     }));
   };
 
+  const handleAddCustomExpression = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeChar) return;
+    const trimmed = newCustomLabel.trim().slice(0, MAX_EXPRESSION_LABEL_LENGTH);
+    if (!trimmed) {
+      setCustomExprError('Tulis caption ekspresi terlebih dahulu.');
+      return;
+    }
+    const existingList = activeChar.customExpressions ?? [];
+    if (existingList.length >= MAX_CUSTOM_EXPRESSIONS) {
+      setCustomExprError(`Maksimal ${MAX_CUSTOM_EXPRESSIONS} ekspresi kustom per karakter.`);
+      return;
+    }
+    const normalized = trimmed.toLowerCase();
+    const isDuplicate =
+      CHARACTER_EXPRESSIONS.some((ex) => ex.label.toLowerCase() === normalized) ||
+      existingList.some((ce) => ce.label.trim().toLowerCase() === normalized);
+    if (isDuplicate) {
+      setCustomExprError('Caption ekspresi dengan nama ini sudah ada pada karakter ini.');
+      return;
+    }
+
+    const newExpr: VNCustomExpression = {
+      id: createId('cx'),
+      label: trimmed,
+      imageUrl: '',
+    };
+    updateChar(activeChar.id, {
+      customExpressions: [...existingList, newExpr],
+    });
+    setActiveExpression(newExpr.id);
+    setNewCustomLabel('');
+    setAddingCustomExpr(false);
+    setCustomExprError(null);
+    setUploadError(null);
+    setUploadNotice(null);
+  };
+
+  const handleRenameCustomExpression = (charId: string, exprId: string, nextLabel: string) => {
+    const clamped = nextLabel.slice(0, MAX_EXPRESSION_LABEL_LENGTH);
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      characters: prev.characters.map((c) => {
+        if (c.id !== charId) return c;
+        return {
+          ...c,
+          customExpressions: (c.customExpressions ?? []).map((ce) =>
+            ce.id === exprId ? { ...ce, label: clamped } : ce,
+          ),
+        };
+      }),
+    }));
+  };
+
+  const handleBlurCustomExpressionLabel = (charId: string, exprId: string) => {
+    const target = project.characters
+      .find((c) => c.id === charId)
+      ?.customExpressions?.find((ce) => ce.id === exprId);
+    if (!target) return;
+    const trimmed = target.label.trim().slice(0, MAX_EXPRESSION_LABEL_LENGTH);
+    if (trimmed !== target.label || !trimmed) {
+      handleRenameCustomExpression(charId, exprId, trimmed || 'Ekspresi Kustom');
+    }
+  };
+
+  const handleDeleteCustomExpression = (charId: string, exprId: string) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      characters: prev.characters.map((c) => {
+        if (c.id !== charId) return c;
+        return {
+          ...c,
+          customExpressions: (c.customExpressions ?? []).filter((ce) => ce.id !== exprId),
+        };
+      }),
+      scenes: prev.scenes.map((sc) => ({
+        ...sc,
+        lines: sc.lines.map((ln) => ({
+          ...ln,
+          stageCharacters: ln.stageCharacters.map((stc) =>
+            stc.characterId === charId && stc.expression === exprId
+              ? { ...stc, expression: 'normal' }
+              : stc,
+          ),
+        })),
+      })),
+    }));
+    if (activeExpression === exprId) {
+      setActiveExpression('normal');
+    }
+    setUploadError(null);
+    setUploadNotice(null);
+  };
+
   const handleSelectCharacter = (charId: string) => {
     setSelectedId(charId);
     setActiveExpression('normal');
+    setAddingCustomExpr(false);
+    setNewCustomLabel('');
+    setCustomExprError(null);
     setUploadError(null);
     setUploadNotice(null);
   };
@@ -135,6 +267,7 @@ export function CharacterStudio({
       color,
       imageUrl: '',
       expressionImages: {},
+      customExpressions: [],
       spriteMode: 'framed',
       category: 'character',
     };
@@ -145,6 +278,9 @@ export function CharacterStudio({
     }));
     setSelectedId(newId);
     setActiveExpression('normal');
+    setAddingCustomExpr(false);
+    setNewCustomLabel('');
+    setCustomExprError(null);
   };
 
   const handleDeleteCharacter = (id: string) => {
@@ -165,6 +301,9 @@ export function CharacterStudio({
     if (selectedId === id) {
       setSelectedId(remaining[0]?.id ?? '');
       setActiveExpression('normal');
+      setAddingCustomExpr(false);
+      setNewCustomLabel('');
+      setCustomExprError(null);
     }
   };
 
@@ -358,8 +497,8 @@ export function CharacterStudio({
             <div className="rounded-xl bg-[#151A23] border border-white/8 p-5 sm:p-6 grid grid-cols-1 md:grid-cols-[248px_minmax(0,1fr)] gap-6">
               {/* Portrait Preview & Active Expression Uploader */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-white">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-white truncate">
                     {activeExpression === 'normal'
                       ? 'Foto Utama (Normal)'
                       : `Ekspresi: ${activeExprMeta.label}`}
@@ -368,7 +507,7 @@ export function CharacterStudio({
                     <button
                       type="button"
                       onClick={() => setExpressionImage(activeChar.id, activeExpression, '')}
-                      className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-red-400 transition-colors"
+                      className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-red-400 transition-colors shrink-0"
                       title="Hapus foto untuk ekspresi ini"
                     >
                       <X className="w-3 h-3" />
@@ -517,15 +656,15 @@ export function CharacterStudio({
                       Koleksi Foto Ekspresi &amp; Emosi
                     </span>
                     <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                      {countCharacterPhotos(activeChar)}/{CHARACTER_EXPRESSIONS.length} terisi
+                      {countCharacterPhotos(activeChar)}/{activeExpressionOptions.length} terisi
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Pilih kotak emosi di bawah lalu unggah foto ke Google Drive atau pilih dari aset novel ini. Saat menulis dialog di menu Naskah, pilihan ekspresi akan otomatis menampilkan foto tersebut.
+                    Pilih kotak emosi di bawah lalu unggah foto ke Google Drive atau pilih dari aset novel ini. Anda juga bisa menambah ekspresi kustom dengan caption sendiri untuk dipakai di menu Naskah.
                   </p>
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
-                    {CHARACTER_EXPRESSIONS.map((expr) => {
-                      const slotUrl = getSlotImageUrl(activeChar, expr.value);
+                    {activeExpressionOptions.map((expr) => {
+                      const slotUrl = expr.imageUrl;
                       const isSelectedSlot = activeExpression === expr.value;
                       return (
                         <button
@@ -533,6 +672,8 @@ export function CharacterStudio({
                           type="button"
                           onClick={() => {
                             setActiveExpression(expr.value);
+                            setAddingCustomExpr(false);
+                            setCustomExprError(null);
                             setUploadError(null);
                             setUploadNotice(null);
                           }}
@@ -560,7 +701,11 @@ export function CharacterStudio({
                               <div className="flex flex-col items-center justify-center gap-1 text-slate-500 p-2 text-center">
                                 <ImagePlus className="w-4 h-4 opacity-70" />
                                 <span className="text-[10px] leading-tight">
-                                  {expr.value === 'normal' ? 'Kosong' : 'Utama'}
+                                  {expr.value === 'normal'
+                                    ? 'Kosong'
+                                    : expr.isCustom
+                                      ? 'Kustom'
+                                      : 'Utama'}
                                 </span>
                               </div>
                             )}
@@ -568,8 +713,13 @@ export function CharacterStudio({
                           <div className="px-2 py-1.5 flex items-center justify-between gap-1">
                             <span
                               className={`text-[11px] font-medium truncate ${
-                                isSelectedSlot ? 'text-white' : 'text-slate-300'
+                                isSelectedSlot
+                                  ? 'text-white'
+                                  : expr.isCustom
+                                    ? 'text-[#E8B86D]'
+                                    : 'text-slate-300'
                               }`}
+                              title={expr.label}
                             >
                               {expr.label}
                             </span>
@@ -580,7 +730,134 @@ export function CharacterStudio({
                         </button>
                       );
                     })}
+
+                    {canAddCustomExpr && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingCustomExpr(true);
+                          setCustomExprError(null);
+                        }}
+                        className={`rounded-lg border border-dashed text-center transition-colors flex flex-col items-center justify-center p-2.5 min-h-[120px] ${
+                          addingCustomExpr
+                            ? 'border-[#E8B86D] bg-[#1A212E] text-white'
+                            : 'border-white/18 hover:border-[#E8B86D]/70 bg-[#121720]/70 hover:bg-[#1A212E]/80 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Plus className="w-4 h-4 text-[#E8B86D] mb-1.5" />
+                        <span className="text-[11px] font-medium leading-tight">
+                          Tambah Ekspresi
+                        </span>
+                        <span className="text-[10px] text-slate-500 mt-1">
+                          Caption bebas
+                        </span>
+                      </button>
+                    )}
                   </div>
+
+                  {/* Inline Form to Add a Custom Expression */}
+                  {addingCustomExpr && (
+                    <form
+                      onSubmit={handleAddCustomExpression}
+                      className="mt-2 pt-3 border-t border-white/8 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="new-custom-expr-caption"
+                          className="text-[11px] font-medium text-slate-300"
+                        >
+                          Caption Ekspresi Kustom Baru
+                        </label>
+                        <span className="text-[10px] font-mono tabular-nums text-slate-500">
+                          {newCustomLabel.length}/{MAX_EXPRESSION_LABEL_LENGTH}
+                        </span>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          id="new-custom-expr-caption"
+                          type="text"
+                          autoFocus
+                          maxLength={MAX_EXPRESSION_LABEL_LENGTH}
+                          value={newCustomLabel}
+                          onChange={(e) => {
+                            setNewCustomLabel(e.target.value);
+                            if (customExprError) setCustomExprError(null);
+                          }}
+                          placeholder="Mis. Menangis, Kostum Pesta, Kilas Balik..."
+                          className="flex-1 min-w-0 rounded-lg bg-[#151A23] border border-white/12 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#DC4C3E]"
+                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="submit"
+                            className="px-3 py-1.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-xs font-semibold transition-colors"
+                          >
+                            Simpan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddingCustomExpr(false);
+                              setNewCustomLabel('');
+                              setCustomExprError(null);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-slate-300 text-xs font-medium transition-colors"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </div>
+                      {customExprError && (
+                        <p className="text-[11px] text-red-400">{customExprError}</p>
+                      )}
+                    </form>
+                  )}
+
+                  {/* Inline Caption Rename & Slot Delete Bar for Selected Custom Expression */}
+                  {activeCustomExpr && !addingCustomExpr && (
+                    <div className="mt-2 pt-3 border-t border-white/8 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="edit-custom-expr-caption"
+                          className="text-[11px] font-medium text-[#E8B86D]"
+                        >
+                          Ubah Caption Ekspresi Kustom
+                        </label>
+                        <span className="text-[10px] font-mono tabular-nums text-slate-500">
+                          {activeCustomExpr.label.length}/{MAX_EXPRESSION_LABEL_LENGTH}
+                        </span>
+                      </div>
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          id="edit-custom-expr-caption"
+                          type="text"
+                          maxLength={MAX_EXPRESSION_LABEL_LENGTH}
+                          value={activeCustomExpr.label}
+                          onChange={(e) =>
+                            handleRenameCustomExpression(
+                              activeChar.id,
+                              activeCustomExpr.id,
+                              e.target.value,
+                            )
+                          }
+                          onBlur={() =>
+                            handleBlurCustomExpressionLabel(activeChar.id, activeCustomExpr.id)
+                          }
+                          className="flex-1 min-w-0 rounded-lg bg-[#151A23] border border-white/12 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#E8B86D]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteCustomExpression(activeChar.id, activeCustomExpr.id)
+                          }
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/6 hover:bg-red-500/15 border border-white/10 hover:border-red-400/40 text-xs font-medium text-slate-300 hover:text-red-300 transition-colors shrink-0"
+                          title="Hapus slot ekspresi kustom ini"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus Slot</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>

@@ -18,9 +18,13 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CHARACTER_EXPRESSIONS,
   DIALOGUE_SFX_OPTIONS,
+  MAX_CUSTOM_EXPRESSIONS,
+  MAX_EXPRESSION_LABEL_LENGTH,
   STAGE_EFFECTS,
   countCoverCharacters,
+  isBuiltinExpression,
   type BackgroundFilter,
+  type BuiltinCharacterExpression,
   type CharacterExpression,
   type CharacterPosition,
   type DialogueSfx,
@@ -29,6 +33,7 @@ import {
   type VNBackground,
   type VNChapter,
   type VNCharacter,
+  type VNCustomExpression,
   type VNProject,
   type VNScene,
 } from '../types/vn';
@@ -364,11 +369,14 @@ export async function publishNovelProject(
     sceneIdMap.set(sc.id, sanitizeId(sc.id, `scene-${idx + 1}`));
   });
 
+  const customExprIdMapByChar = new Map<string, Map<string, string>>();
+
   const sanitizedChars: VNCharacter[] = project.characters.slice(0, 20).map((ch, idx) => {
+    const cleanCharId = sanitizeId(ch.id, `char-${idx + 1}`);
     const imgRes = sanitizeImageUrl(ch.imageUrl, BUILTIN_ASSETS.charNadia);
     if (imgRes.replaced) replacedLocalImages++;
 
-    const sanitizedExpressions: Partial<Record<CharacterExpression, string>> = {};
+    const sanitizedExpressions: Partial<Record<BuiltinCharacterExpression, string>> = {};
     if (ch.expressionImages && typeof ch.expressionImages === 'object') {
       for (const expr of CHARACTER_EXPRESSIONS) {
         if (expr.value === 'normal') continue;
@@ -384,13 +392,51 @@ export async function publishNovelProject(
       }
     }
 
+    const exprIdMap = new Map<string, string>();
+    const usedCustomIds = new Set<string>();
+    const sanitizedCustomExpressions: VNCustomExpression[] = [];
+    if (Array.isArray(ch.customExpressions)) {
+      for (const [ci, ce] of ch.customExpressions.slice(0, MAX_CUSTOM_EXPRESSIONS).entries()) {
+        if (!ce || typeof ce !== 'object') continue;
+        let cleanExprId = sanitizeId(String(ce.id ?? ''), `cx-${ci + 1}`).slice(0, 64);
+        if (isBuiltinExpression(cleanExprId) || usedCustomIds.has(cleanExprId)) {
+          cleanExprId = sanitizeId(`cx-${ci + 1}-${Date.now().toString(36)}`, `cx-${ci + 1}`).slice(
+            0,
+            64,
+          );
+        }
+        usedCustomIds.add(cleanExprId);
+        if (typeof ce.id === 'string' && ce.id.trim()) {
+          exprIdMap.set(ce.id, cleanExprId);
+        }
+
+        let cleanUrl = '';
+        if (typeof ce.imageUrl === 'string' && ce.imageUrl.trim()) {
+          const ceImgRes = sanitizeImageUrl(ce.imageUrl, '');
+          if (ceImgRes.replaced) {
+            replacedLocalImages++;
+          } else if (ceImgRes.url) {
+            cleanUrl = ceImgRes.url;
+          }
+        }
+
+        sanitizedCustomExpressions.push({
+          id: cleanExprId,
+          label: clampString(ce.label, MAX_EXPRESSION_LABEL_LENGTH, `Ekspresi ${ci + 1}`),
+          imageUrl: cleanUrl,
+        });
+      }
+    }
+    customExprIdMapByChar.set(cleanCharId, exprIdMap);
+
     return {
-      id: sanitizeId(ch.id, `char-${idx + 1}`),
+      id: cleanCharId,
       name: clampString(ch.name, 60, `Karakter ${idx + 1}`),
       role: clampString(ch.role, 160),
       color: clampString(ch.color, 20, '#E8B86D'),
       imageUrl: imgRes.url,
       expressionImages: sanitizedExpressions,
+      customExpressions: sanitizedCustomExpressions,
       spriteMode: ch.spriteMode,
       category: ch.category === 'special_image' ? 'special_image' : 'character',
     };
@@ -469,12 +515,25 @@ export async function publishNovelProject(
           speakerId: ln.speakerId ? sanitizeId(ln.speakerId, 'char') : null,
           speakerAlias: clampString(ln.speakerAlias, 60),
           text: clampString(ln.text, 1200),
-          stageCharacters: (ln.stageCharacters ?? []).slice(0, 5).map((stc) => ({
-            characterId: sanitizeId(stc.characterId, 'char'),
-            position: VALID_POSITIONS.includes(stc.position) ? stc.position : 'center',
-            expression: stc.expression,
-            flipX: Boolean(stc.flipX),
-          })),
+          stageCharacters: (ln.stageCharacters ?? []).slice(0, 5).map((stc) => {
+            const safeCharId = sanitizeId(stc.characterId, 'char');
+            const rawExpr = typeof stc.expression === 'string' ? stc.expression.trim() : 'normal';
+            let safeExpr: CharacterExpression = 'normal';
+            if (isBuiltinExpression(rawExpr)) {
+              safeExpr = rawExpr;
+            } else if (rawExpr) {
+              const mappedCustom = customExprIdMapByChar.get(safeCharId)?.get(rawExpr);
+              if (mappedCustom) {
+                safeExpr = mappedCustom;
+              }
+            }
+            return {
+              characterId: safeCharId,
+              position: VALID_POSITIONS.includes(stc.position) ? stc.position : 'center',
+              expression: safeExpr,
+              flipX: Boolean(stc.flipX),
+            };
+          }),
           effect: safeEffect,
           customBackgroundUrl: customBgUrl,
           featuredImageUrl: featuredMediaUrl,
