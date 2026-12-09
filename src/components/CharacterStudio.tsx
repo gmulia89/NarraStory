@@ -1,5 +1,17 @@
 import { useRef, useState } from 'react';
-import { Globe, ImagePlus, Layers, Plus, Trash2, Upload, User, UserPlus, X } from 'lucide-react';
+import {
+  FolderOpen,
+  Globe,
+  ImagePlus,
+  Layers,
+  Loader2,
+  Plus,
+  Trash2,
+  Upload,
+  User,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import {
   CHARACTER_EXPRESSIONS,
   countCoverCharacters,
@@ -11,12 +23,12 @@ import {
   type VNProject,
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
-import { createId, readImageFileAsDataUrl } from '../utils/storage';
-import {
-  getGoogleDriveFallbackUrl,
-  normalizeImageUrl,
-  resolvePlayableImageUrl,
-} from '../utils/imageUrl';
+import { createId } from '../utils/storage';
+import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
+import { formatOptimizationNotice } from '../utils/imageOptimizer';
+import { DriveAuthError, uploadAssetToDrive } from '../services/driveAssetService';
+import { DriveAssetPickerModal } from './DriveAssetPickerModal';
+import { useDriveConnected } from './GoogleDriveConnectButton';
 
 interface CharacterStudioProps {
   project: VNProject;
@@ -52,9 +64,12 @@ export function CharacterStudio({
 }: CharacterStudioProps) {
   const [selectedId, setSelectedId] = useState<string>(project.characters[0]?.id ?? '');
   const [activeExpression, setActiveExpression] = useState<CharacterExpression>('normal');
+  const [uploadingDrive, setUploadingDrive] = useState(false);
+  const [showDrivePicker, setShowDrivePicker] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [gdriveNotice, setGdriveNotice] = useState<string | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const driveConnected = useDriveConnected();
 
   const activeChar =
     project.characters.find((c) => c.id === selectedId) ?? project.characters[0] ?? null;
@@ -107,7 +122,7 @@ export function CharacterStudio({
     setSelectedId(charId);
     setActiveExpression('normal');
     setUploadError(null);
-    setGdriveNotice(null);
+    setUploadNotice(null);
   };
 
   const handleAddCharacter = () => {
@@ -153,24 +168,54 @@ export function CharacterStudio({
     }
   };
 
+  const handleTriggerUpload = () => {
+    setUploadError(null);
+    setUploadNotice(null);
+    if (!driveConnected) {
+      setShowDrivePicker(true);
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
   const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !activeChar) return;
     setUploadError(null);
+    setUploadNotice(null);
+    setUploadingDrive(true);
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, 960);
-      const isPng = file.type === 'image/png' || file.type === 'image/webp';
+      const uploaded = await uploadAssetToDrive({
+        project,
+        category: 'karakter',
+        file,
+        fileName: file.name,
+      });
+      const isTransparentSource =
+        Boolean(uploaded.optimization?.hasTransparency) ||
+        file.type === 'image/png' ||
+        file.type === 'image/webp';
       const suggestedMode: SpriteDisplayMode | undefined =
         activeExpression === 'normal'
-          ? isPng
+          ? isTransparentSource
             ? 'transparent'
             : 'framed'
           : undefined;
-      setExpressionImage(activeChar.id, activeExpression, dataUrl, suggestedMode);
+      setExpressionImage(activeChar.id, activeExpression, uploaded.canonicalUrl, suggestedMode);
+      const optNote = formatOptimizationNotice(uploaded.optimization);
+      setUploadNotice(
+        optNote
+          ? `Tersimpan di Google Drive (${uploaded.name} · ${optNote}) dengan izin publik.`
+          : `Tersimpan di Google Drive (${uploaded.name}) dengan izin publik.`,
+      );
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Gagal mengunggah gambar.');
+      if (err instanceof DriveAuthError) {
+        setShowDrivePicker(true);
+      }
+      setUploadError(err instanceof Error ? err.message : 'Gagal mengunggah gambar ke Google Drive.');
     } finally {
-      e.target.value = '';
+      setUploadingDrive(false);
     }
   };
 
@@ -234,8 +279,8 @@ export function CharacterStudio({
             Belum Ada Karakter di Proyek Ini
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Tambahkan karakter pertamamu, unggah foto utama beserta foto ekspresi dari perangkat atau tempel URL gambar{' '}
-            <code className="font-mono text-slate-300">https://</code>, lalu tampilkan di panggung cerita.
+            Tambahkan karakter pertamamu, lalu unggah foto utama dan ekspresi langsung ke folder{' '}
+            <span className="text-slate-200 font-medium">Karakter</span> di Google Drive atau pilih dari aset novel ini.
           </p>
           <button
             type="button"
@@ -366,7 +411,7 @@ export function CharacterStudio({
                         {(activeChar.name || '?').slice(0, 1).toUpperCase()}
                       </span>
                       <p className="text-xs text-slate-400 leading-relaxed">
-                        Belum ada foto untuk ekspresi {activeExprMeta.label}. Unggah gambar atau tempel URL di bawah.
+                        Belum ada foto untuk ekspresi {activeExprMeta.label}. Unggah langsung ke Google Drive atau pilih dari aset novel ini.
                       </p>
                     </div>
                   )}
@@ -379,55 +424,45 @@ export function CharacterStudio({
                   onChange={handleUploadImage}
                   className="hidden"
                 />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-xs font-semibold text-white transition-colors"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>
-                    {activeExpression === 'normal'
-                      ? 'Unggah Foto Utama'
-                      : `Unggah Foto ${activeExprMeta.label}`}
-                  </span>
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={uploadingDrive}
+                    onClick={handleTriggerUpload}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-xs font-semibold text-white transition-colors"
+                  >
+                    {uploadingDrive ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {uploadingDrive
+                        ? 'Mengunggah ke Drive...'
+                        : activeExpression === 'normal'
+                          ? 'Unggah Foto ke Drive'
+                          : `Unggah ${activeExprMeta.label} ke Drive`}
+                    </span>
+                  </button>
 
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    URL Foto {activeExprMeta.label} (https:// atau Google Drive)
-                  </label>
-                  <input
-                    type="url"
-                    value={activeSlotUrl.startsWith('https://') ? activeSlotUrl : ''}
-                    onChange={(e) => {
-                      const normalized = normalizeImageUrl(e.target.value);
-                      if (normalized.convertedFromGDrive) {
-                        setGdriveNotice(
-                          'Tautan Google Drive otomatis dikonversi ke gambar langsung. Pastikan izin akses file: Siapa saja yang memiliki link.',
-                        );
-                      } else if (!normalized.isGoogleDrive) {
-                        setGdriveNotice(null);
-                      }
-                      setExpressionImage(
-                        activeChar.id,
-                        activeExpression,
-                        normalized.url,
-                        normalized.url && activeExpression === 'normal' ? 'framed' : undefined,
-                      );
+                  <button
+                    type="button"
+                    disabled={uploadingDrive}
+                    onClick={() => {
+                      setUploadError(null);
+                      setShowDrivePicker(true);
                     }}
-                    placeholder="Tempel URL gambar atau link Google Drive..."
-                    className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                  />
-                  {gdriveNotice ? (
-                    <p className="mt-1.5 text-[11px] text-[#73C29B] leading-snug">{gdriveNotice}</p>
-                  ) : (
-                    <p className="mt-1 text-[10.5px] text-slate-500 leading-snug">
-                      Mendukung tempel langsung link bagikan Google Drive (otomatis dikonversi).
-                    </p>
-                  )}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-xs font-medium text-slate-200 transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-[#E8B86D]" />
+                    <span>Pilih dari Aset Drive</span>
+                  </button>
                 </div>
 
-                {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
+                {uploadNotice && (
+                  <p className="text-[11px] text-[#73C29B] leading-snug">{uploadNotice}</p>
+                )}
+                {uploadError && <p className="text-xs text-red-400 leading-snug">{uploadError}</p>}
 
                 <div className="pt-2">
                   <p className="text-[11px] text-slate-400 mb-2">
@@ -486,7 +521,7 @@ export function CharacterStudio({
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Pilih kotak emosi di bawah lalu unggah foto atau tempel URL khusus. Saat menulis dialog di menu Naskah, pilihan ekspresi akan otomatis menampilkan foto tersebut.
+                    Pilih kotak emosi di bawah lalu unggah foto ke Google Drive atau pilih dari aset novel ini. Saat menulis dialog di menu Naskah, pilihan ekspresi akan otomatis menampilkan foto tersebut.
                   </p>
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
                     {CHARACTER_EXPRESSIONS.map((expr) => {
@@ -499,7 +534,7 @@ export function CharacterStudio({
                           onClick={() => {
                             setActiveExpression(expr.value);
                             setUploadError(null);
-                            setGdriveNotice(null);
+                            setUploadNotice(null);
                           }}
                           className={`group rounded-lg overflow-hidden border text-left transition-all ${
                             isSelectedSlot
@@ -694,6 +729,25 @@ export function CharacterStudio({
             </div>
           )}
         </div>
+      )}
+
+      {showDrivePicker && activeChar && (
+        <DriveAssetPickerModal
+          project={project}
+          initialCategory="karakter"
+          acceptKind="image"
+          title={`Pilih Foto ${activeChar.name} (${activeExprMeta.label})`}
+          currentUrl={activeSlotUrl}
+          onSelect={(asset) => {
+            const isPng = asset.mimeType === 'image/png' || asset.mimeType === 'image/webp';
+            const suggestedMode: SpriteDisplayMode | undefined =
+              activeExpression === 'normal' ? (isPng ? 'transparent' : 'framed') : undefined;
+            setExpressionImage(activeChar.id, activeExpression, asset.canonicalUrl, suggestedMode);
+            setUploadNotice(`Memasang aset Drive: ${asset.name}`);
+            setUploadError(null);
+          }}
+          onClose={() => setShowDrivePicker(false)}
+        />
       )}
     </div>
   );

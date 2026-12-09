@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  onAuthStateChanged,
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
@@ -26,13 +27,108 @@ const app = initializeApp({
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
+// Standard sign-in provider (lightweight for public readers & initial login)
 const googleProvider = new GoogleAuthProvider();
+
+// Workspace Google Drive scope (least privilege: only app-created folders & files)
+export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
+
+const driveProvider = new GoogleAuthProvider();
+for (const scope of SCOPES) {
+  driveProvider.addScope(scope);
+}
+
+// Strict in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
+let cachedDriveAccessToken: string | null = null;
+let cachedDriveOwnerUid: string | null = null;
+let isConnectingDrive = false;
+const driveTokenListeners = new Set<(connected: boolean) => void>();
+
+function notifyDriveTokenListeners() {
+  const connected = Boolean(cachedDriveAccessToken);
+  driveTokenListeners.forEach((listener) => {
+    try {
+      listener(connected);
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+onAuthStateChanged(auth, (user) => {
+  if (!user) {
+    if (cachedDriveAccessToken !== null) {
+      cachedDriveAccessToken = null;
+      cachedDriveOwnerUid = null;
+      notifyDriveTokenListeners();
+    }
+    return;
+  }
+
+  if (!isConnectingDrive && cachedDriveOwnerUid && cachedDriveOwnerUid !== user.uid) {
+    cachedDriveAccessToken = null;
+    cachedDriveOwnerUid = null;
+    notifyDriveTokenListeners();
+  }
+});
+
+export function subscribeDriveTokenState(listener: (connected: boolean) => void): () => void {
+  driveTokenListeners.add(listener);
+  listener(Boolean(cachedDriveAccessToken));
+  return () => {
+    driveTokenListeners.delete(listener);
+  };
+}
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function hasDriveAccessToken(): boolean {
+  return Boolean(cachedDriveAccessToken);
+}
+
+export function clearDriveAccessToken(): void {
+  if (cachedDriveAccessToken !== null) {
+    cachedDriveAccessToken = null;
+    cachedDriveOwnerUid = null;
+    notifyDriveTokenListeners();
+  }
+}
 
 export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
 }
 
+export async function connectGoogleDrive(): Promise<{ accessToken: string }> {
+  isConnectingDrive = true;
+  try {
+    const currentEmail = auth.currentUser?.email;
+    const customParams: Record<string, string> = {};
+    if (currentEmail) {
+      customParams.login_hint = currentEmail;
+    }
+    driveProvider.setCustomParameters(customParams);
+
+    const result = await signInWithPopup(auth, driveProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Gagal mendapatkan akses Google Drive. Silakan coba sambungkan kembali.');
+    }
+
+    cachedDriveAccessToken = credential.accessToken;
+    cachedDriveOwnerUid = result.user.uid;
+    notifyDriveTokenListeners();
+    return { accessToken: cachedDriveAccessToken };
+  } finally {
+    isConnectingDrive = false;
+  }
+}
+
 export async function signOutUser() {
+  cachedDriveAccessToken = null;
+  cachedDriveOwnerUid = null;
+  notifyDriveTokenListeners();
   return signOut(auth);
 }
 

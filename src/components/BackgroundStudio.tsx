@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
-import { ImagePlus, Link2, Plus, Trash2, Upload } from 'lucide-react';
+import { FolderOpen, ImagePlus, Loader2, Plus, Trash2, Upload } from 'lucide-react';
 import type { BackgroundFilter, VNBackground, VNProject } from '../types/vn';
-import { createId, readImageFileAsDataUrl } from '../utils/storage';
-import {
-  getGoogleDriveFallbackUrl,
-  normalizeImageUrl,
-  resolvePlayableImageUrl,
-} from '../utils/imageUrl';
+import { createId } from '../utils/storage';
+import { getGoogleDriveFallbackUrl, resolvePlayableImageUrl } from '../utils/imageUrl';
+import { formatOptimizationNotice } from '../utils/imageOptimizer';
+import { DriveAuthError, uploadAssetToDrive } from '../services/driveAssetService';
+import { DriveAssetPickerModal } from './DriveAssetPickerModal';
+import { useDriveConnected } from './GoogleDriveConnectButton';
 
 interface BackgroundStudioProps {
   project: VNProject;
@@ -23,9 +23,13 @@ const FILTER_OPTIONS: { value: BackgroundFilter; label: string }[] = [
 
 export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const driveConnected = useDriveConnected();
   const [uploadTargetId, setUploadTargetId] = useState<string | null>(null);
+  const [pickerTargetId, setPickerTargetId] = useState<string | null>(null);
+  const [showDrivePicker, setShowDrivePicker] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [convertedBgIds, setConvertedBgIds] = useState<Record<string, boolean>>({});
 
   const appendBackground = (newBg: VNBackground) => {
     onUpdateProject((prev) => ({
@@ -48,50 +52,86 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
   };
 
   const handleUploadNew = () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    if (!driveConnected) {
+      setPickerTargetId(null);
+      setShowDrivePicker(true);
+      return;
+    }
     setUploadTargetId(null);
     fileInputRef.current?.click();
   };
 
-  const handleAddEmptyUrlCard = () => {
+  const handleOpenPickerNew = () => {
     setErrorMsg(null);
-    const newBg: VNBackground = {
-      id: createId('bg'),
-      name: `Latar ${project.backgrounds.length + 1}`,
-      locationNote: 'Tempel URL gambar https:// atau unggah dari perangkat',
-      imageUrl: '',
-      defaultFilter: 'none',
-    };
-    appendBackground(newBg);
+    setNoticeMsg(null);
+    setPickerTargetId(null);
+    setShowDrivePicker(true);
   };
 
   const handleReplaceImage = (id: string) => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    if (!driveConnected) {
+      setPickerTargetId(id);
+      setShowDrivePicker(true);
+      return;
+    }
     setUploadTargetId(id);
     fileInputRef.current?.click();
   };
 
+  const handlePickReplaceImage = (id: string) => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setPickerTargetId(id);
+    setShowDrivePicker(true);
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
     setErrorMsg(null);
+    setNoticeMsg(null);
+    setUploading(true);
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, 1440);
+      const uploaded = await uploadAssetToDrive({
+        project,
+        category: 'latar',
+        file,
+        fileName: file.name,
+      });
+
       if (uploadTargetId) {
-        updateBackground(uploadTargetId, { imageUrl: dataUrl });
+        updateBackground(uploadTargetId, { imageUrl: uploaded.canonicalUrl });
       } else {
         const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
         const newBg: VNBackground = {
           id: createId('bg'),
           name: cleanName || `Latar ${project.backgrounds.length + 1}`,
-          locationNote: 'Latar unggahan kustom',
-          imageUrl: dataUrl,
+          locationNote: 'Latar Google Drive',
+          imageUrl: uploaded.canonicalUrl,
           defaultFilter: 'none',
         };
         appendBackground(newBg);
       }
+      const optNote = formatOptimizationNotice(uploaded.optimization);
+      setNoticeMsg(
+        optNote
+          ? `Tersimpan di Google Drive (${uploaded.name} · ${optNote}) dengan izin publik otomatis.`
+          : `Tersimpan di Google Drive (${uploaded.name}) dengan izin publik otomatis.`,
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat gambar latar.');
+      if (err instanceof DriveAuthError) {
+        setPickerTargetId(uploadTargetId);
+        setShowDrivePicker(true);
+      }
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengunggah gambar latar ke Google Drive.');
     } finally {
-      e.target.value = '';
+      setUploading(false);
     }
   };
 
@@ -109,6 +149,10 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
     }));
   };
 
+  const pickerCurrentUrl = pickerTargetId
+    ? project.backgrounds.find((b) => b.id === pickerTargetId)?.imageUrl
+    : undefined;
+
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6">
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
@@ -120,7 +164,7 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
             Galeri Latar Tempat
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Unggah latar 16:9 dari perangkatmu atau tempel langsung URL gambar maupun link bagikan Google Drive.
+            Unggah gambar latar 16:9 langsung ke folder <span className="text-slate-200 font-medium">Latar</span> di Google Drive atau pilih aset yang sudah tersimpan untuk novel ini.
           </p>
         </div>
 
@@ -134,23 +178,34 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
           />
           <button
             type="button"
-            onClick={handleAddEmptyUrlCard}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-white/8 hover:bg-white/14 text-white text-sm font-medium transition-colors whitespace-nowrap"
+            disabled={uploading}
+            onClick={handleOpenPickerNew}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-white text-sm font-medium transition-colors whitespace-nowrap"
           >
-            <Link2 className="w-4 h-4" />
-            <span>Tambah Latar URL</span>
+            <FolderOpen className="w-4 h-4 text-[#E8B86D]" />
+            <span>Pilih dari Aset Drive</span>
           </button>
           <button
             type="button"
+            disabled={uploading}
             onClick={handleUploadNew}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>Unggah Latar Baru</span>
+            {uploading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}
+            <span>{uploading ? 'Mengunggah...' : 'Unggah Latar ke Drive'}</span>
           </button>
         </div>
       </div>
 
+      {noticeMsg && (
+        <p className="mb-4 text-xs text-[#73C29B] bg-[#73C29B]/10 border border-[#73C29B]/25 rounded-lg px-4 py-2.5">
+          {noticeMsg}
+        </p>
+      )}
       {errorMsg && (
         <p className="mb-4 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-2.5">
           {errorMsg}
@@ -167,25 +222,26 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
             Belum Ada Latar di Proyek Ini
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Tambahkan latar tempat pertamamu dengan mengunggah gambar dari perangkat atau menempelkan URL gambar{' '}
-            <code className="font-mono text-slate-300">https://</code>. Latar pertama otomatis terpasang ke sampul dan babak awal.
+            Unggah latar tempat pertamamu langsung ke Google Drive atau pilih dari pustaka aset novel ini. Latar pertama otomatis terpasang ke sampul dan babak awal.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button
               type="button"
+              disabled={uploading}
               onClick={handleUploadNew}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] text-white text-sm font-semibold transition-colors"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
             >
               <Upload className="w-4 h-4" />
-              <span>Unggah Gambar Latar</span>
+              <span>Unggah ke Google Drive</span>
             </button>
             <button
               type="button"
-              onClick={handleAddEmptyUrlCard}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/8 hover:bg-white/14 text-slate-200 text-sm font-medium transition-colors"
+              disabled={uploading}
+              onClick={handleOpenPickerNew}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-slate-200 text-sm font-medium transition-colors"
             >
-              <Link2 className="w-4 h-4" />
-              <span>Tambah dari URL</span>
+              <FolderOpen className="w-4 h-4 text-[#E8B86D]" />
+              <span>Pilih dari Aset Drive</span>
             </button>
           </div>
         </div>
@@ -216,18 +272,32 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
                     <div className="text-center px-4 space-y-1">
                       <ImagePlus className="w-6 h-6 text-slate-500 mx-auto" />
                       <p className="text-xs text-slate-400">
-                        Unggah gambar atau isi URL https:// di bawah
+                        Unggah gambar atau pilih dari Aset Drive
                       </p>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => handleReplaceImage(bg.id)}
-                    className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#0E1117]/85 hover:bg-[#0E1117] border border-white/15 text-xs font-medium text-white transition-colors"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{bg.imageUrl ? 'Ganti Gambar' : 'Unggah Gambar'}</span>
-                  </button>
+                  <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => handlePickReplaceImage(bg.id)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#0E1117]/88 hover:bg-[#0E1117] border border-white/15 text-xs font-medium text-slate-200 transition-colors"
+                      title="Pilih gambar latar dari Aset Drive novel ini"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-[#E8B86D]" />
+                      <span>Drive</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => handleReplaceImage(bg.id)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#0E1117]/88 hover:bg-[#0E1117] border border-white/15 text-xs font-medium text-white transition-colors"
+                      title="Unggah gambar baru ke folder Latar di Drive"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{bg.imageUrl ? 'Ganti' : 'Unggah'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
@@ -245,27 +315,6 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
                       placeholder="Catatan lokasi..."
                       className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-3 py-1.5 text-xs text-slate-300 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
                     />
-                    <div>
-                      <input
-                        type="url"
-                        value={bg.imageUrl.startsWith('https://') ? bg.imageUrl : ''}
-                        onChange={(e) => {
-                          const normalized = normalizeImageUrl(e.target.value);
-                          setConvertedBgIds((prev) => ({
-                            ...prev,
-                            [bg.id]: normalized.convertedFromGDrive,
-                          }));
-                          updateBackground(bg.id, { imageUrl: normalized.url });
-                        }}
-                        placeholder="URL https:// atau link Google Drive (otomatis dikonversi)"
-                        className="w-full rounded-lg bg-[#0E1117] border border-white/10 px-3 py-1.5 text-xs text-slate-300 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                      />
-                      {convertedBgIds[bg.id] && (
-                        <p className="mt-1 text-[11px] text-[#73C29B] leading-snug">
-                          Link Google Drive otomatis dikonversi. Pastikan akses file: Siapa saja yang memiliki link.
-                        </p>
-                      )}
-                    </div>
                   </div>
 
                   <div className="pt-2 flex items-center justify-between gap-2 border-t border-white/6">
@@ -303,6 +352,34 @@ export function BackgroundStudio({ project, onUpdateProject }: BackgroundStudioP
             );
           })}
         </div>
+      )}
+
+      {showDrivePicker && (
+        <DriveAssetPickerModal
+          project={project}
+          initialCategory="latar"
+          acceptKind="image"
+          title={pickerTargetId ? 'Ganti Gambar Latar dari Drive' : 'Tambah Latar dari Aset Drive'}
+          currentUrl={pickerCurrentUrl}
+          onSelect={(asset) => {
+            if (pickerTargetId) {
+              updateBackground(pickerTargetId, { imageUrl: asset.canonicalUrl });
+            } else {
+              const cleanName = asset.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+              const newBg: VNBackground = {
+                id: createId('bg'),
+                name: cleanName || `Latar ${project.backgrounds.length + 1}`,
+                locationNote: 'Latar Google Drive',
+                imageUrl: asset.canonicalUrl,
+                defaultFilter: 'none',
+              };
+              appendBackground(newBg);
+            }
+            setNoticeMsg(`Memasang latar dari Google Drive: ${asset.name}`);
+            setErrorMsg(null);
+          }}
+          onClose={() => setShowDrivePicker(false)}
+        />
       )}
     </div>
   );

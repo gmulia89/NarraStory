@@ -3,10 +3,10 @@
   "appId": "1:796740720104:web:7266d2eb1c9690dde3805d",
   "apiKey": "AIzaSyBOT24ycqKGpBlE5dZTeejmUYv58PI66Zs",
   "authDomain": "jsi-resort-1502128008865.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-layarkisah-583a8972-19fe-4532-81b7-693fef7c256f",
   "storageBucket": "jsi-resort-1502128008865.firebasestorage.app",
   "messagingSenderId": "796740720104",
   "measurementId": "",
   "oAuthClientId": "796740720104-sq9i9f30agmlgtegqhqus01p32m07lk8.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-layarkisah-583a8972-19fe-4532-81b7-693fef7c256f"
 }

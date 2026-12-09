@@ -13,7 +13,9 @@ import {
   ExternalLink,
   FilePlus2,
   FlipHorizontal2,
+  FolderOpen,
   FolderPlus,
+  FolderSync,
   GitBranch,
   Globe,
   HelpCircle,
@@ -62,8 +64,6 @@ import {
   diagnoseAudioFailure,
   getAudioPlaybackCandidates,
   getGoogleDriveFallbackUrl,
-  normalizeAudioUrl,
-  normalizeImageUrl,
   resolvePlayableImageUrl,
 } from '../utils/imageUrl';
 import { vnSound } from '../utils/soundFx';
@@ -74,6 +74,19 @@ import {
   getYouTubeThumbnailUrl,
 } from '../utils/youtube';
 import { getSafeWattpadUrl, normalizeWattpadUrl } from '../utils/wattpad';
+import {
+  DRIVE_ROOT_FOLDER_NAME,
+  DriveAuthError,
+  sanitizeFolderName,
+  uploadAssetToDrive,
+  type DriveAssetCategory,
+  type DriveAssetItem,
+  type DriveAssetKind,
+} from '../services/driveAssetService';
+import { DriveAssetPickerModal } from './DriveAssetPickerModal';
+import { DriveSyncModal } from './DriveSyncModal';
+import { GoogleDriveConnectButton, useDriveConnected } from './GoogleDriveConnectButton';
+import { formatOptimizationNotice } from '../utils/imageOptimizer';
 
 const READY_AUDIO_TRACKS = [
   {
@@ -194,9 +207,28 @@ export function ScriptStudio({
   const [previewMusicPlaying, setPreviewMusicPlaying] = useState<boolean>(false);
   const [previewMusicLoading, setPreviewMusicLoading] = useState<boolean>(false);
   const [previewMusicError, setPreviewMusicError] = useState<string | null>(null);
+  const [showDriveSyncModal, setShowDriveSyncModal] = useState<boolean>(false);
+  const [driveUploadingTarget, setDriveUploadingTarget] = useState<
+    'custom_bg' | 'sfx' | 'media' | 'bgm' | null
+  >(null);
+  const [drivePickerState, setDrivePickerState] = useState<{
+    target: 'custom_bg' | 'sfx' | 'media' | 'bgm';
+    category: DriveAssetCategory;
+    kind: DriveAssetKind;
+    title: string;
+    currentUrl?: string;
+  } | null>(null);
+  const [mediaInputMode, setMediaInputMode] = useState<'photo' | 'youtube'>('photo');
+  const [youtubeMediaDraft, setYoutubeMediaDraft] = useState<string>('');
+  const driveConnected = useDriveConnected();
+
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewSessionRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const customBgFileRef = useRef<HTMLInputElement>(null);
+  const customSfxFileRef = useRef<HTMLInputElement>(null);
+  const mediaPhotoFileRef = useRef<HTMLInputElement>(null);
+  const bgmFileRef = useRef<HTMLInputElement>(null);
   const dialogueTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const disposePreviewAudio = () => {
@@ -228,6 +260,17 @@ export function ScriptStudio({
     setCustomSfxNotice(null);
     setCustomSfxError(null);
     setCustomSfxTesting(false);
+    const currentFeatured =
+      activeScene?.lines[Math.min(selectedLineIndex, Math.max(0, (activeScene?.lines.length ?? 1) - 1))]
+        ?.featuredImageUrl ?? '';
+    const ytId = extractYouTubeVideoId(currentFeatured);
+    if (ytId) {
+      setMediaInputMode('youtube');
+      setYoutubeMediaDraft(currentFeatured);
+    } else {
+      setMediaInputMode('photo');
+      setYoutubeMediaDraft('');
+    }
   }, [activeScene?.id, selectedLineIndex]);
 
   useEffect(() => {
@@ -420,6 +463,114 @@ export function ScriptStudio({
       ...scene,
       lines: scene.lines.map((l, idx) => (idx === safeLineIndex ? updater(l) : l)),
     }));
+  };
+
+  const applyDriveAssetToTarget = (
+    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    asset: DriveAssetItem,
+  ) => {
+    const optNote = formatOptimizationNotice(asset.optimization);
+    const suffix = optNote ? ` (${optNote})` : '';
+    if (target === 'custom_bg') {
+      setCustomBgNotice(`Tersimpan dari Drive: ${asset.name}${suffix}`);
+      updateActiveLine((line) => ({
+        ...line,
+        customBackgroundUrl: asset.canonicalUrl,
+      }));
+    } else if (target === 'sfx') {
+      setCustomSfxError(null);
+      setCustomSfxNotice(`SFX terpasang dari Drive: ${asset.name}`);
+      updateActiveLine((line) => ({
+        ...line,
+        customSfxUrl: asset.canonicalUrl,
+      }));
+    } else if (target === 'media') {
+      setMediaInputMode('photo');
+      setYoutubeMediaDraft('');
+      setFeaturedPhotoGdriveNotice(`Foto terpasang dari Drive: ${asset.name}${suffix}`);
+      updateActiveLine((line) => ({
+        ...line,
+        featuredImageUrl: asset.canonicalUrl,
+        featuredImagePosition: line.featuredImagePosition ?? 'center',
+      }));
+    } else if (target === 'bgm') {
+      stopPreviewMusic();
+      setMusicGdriveNotice(`BGM terpasang dari Drive: ${asset.name}`);
+      updateActiveScene((scene) => ({
+        ...scene,
+        musicUrl: asset.canonicalUrl,
+      }));
+    }
+  };
+
+  const openDrivePickerFor = (
+    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    category: DriveAssetCategory,
+    kind: DriveAssetKind,
+    title: string,
+    currentUrl?: string,
+  ) => {
+    setDrivePickerState({ target, category, kind, title, currentUrl });
+  };
+
+  const triggerDirectDriveUpload = (
+    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    category: DriveAssetCategory,
+    kind: DriveAssetKind,
+    title: string,
+    inputRef: React.RefObject<HTMLInputElement | null>,
+    currentUrl?: string,
+  ) => {
+    if (!driveConnected) {
+      openDrivePickerFor(target, category, kind, title, currentUrl);
+      return;
+    }
+    inputRef.current?.click();
+  };
+
+  const handleDirectDriveFileChange = async (
+    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    category: DriveAssetCategory,
+    kind: DriveAssetKind,
+    title: string,
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setDriveUploadingTarget(target);
+    if (target === 'custom_bg') setCustomBgNotice(null);
+    if (target === 'sfx') {
+      setCustomSfxNotice(null);
+      setCustomSfxError(null);
+    }
+    if (target === 'media') setFeaturedPhotoGdriveNotice(null);
+    if (target === 'bgm') {
+      setMusicGdriveNotice(null);
+      setPreviewMusicError(null);
+    }
+
+    try {
+      const uploaded = await uploadAssetToDrive({
+        project,
+        category,
+        file,
+        fileName: file.name,
+      });
+      applyDriveAssetToTarget(target, uploaded);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengunggah file ke Google Drive.';
+      if (err instanceof DriveAuthError) {
+        openDrivePickerFor(target, category, kind, title);
+      }
+      if (target === 'sfx') setCustomSfxError(msg);
+      else if (target === 'bgm') setPreviewMusicError(msg);
+      else if (target === 'custom_bg') setCustomBgNotice(msg);
+      else if (target === 'media') setFeaturedPhotoGdriveNotice(msg);
+    } finally {
+      setDriveUploadingTarget(null);
+    }
   };
 
   const handleSelectScene = (sceneId: string) => {
@@ -1745,7 +1896,7 @@ export function ScriptStudio({
                   </div>
                 )}
 
-                {/* TAB 2: CUSTOM PER-DIALOGUE BACKGROUND (GOOGLE DRIVE / GITHUB) */}
+                {/* TAB 2: CUSTOM PER-DIALOGUE BACKGROUND (GOOGLE DRIVE) */}
                 {lineTab === 'background' && (
                   <div className="p-5 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1755,7 +1906,7 @@ export function ScriptStudio({
                         </span>
                         <InfoTooltip
                           align="left"
-                          text="Ganti gambar latar panggung khusus untuk dialog ini saja. Tempel tautan gambar dari Google Drive (izin publik), GitHub (link file/raw), atau URL https://. Kosongkan untuk mengikuti latar bawaan babak."
+                          text="Ganti gambar latar panggung khusus untuk dialog ini saja melalui unggah langsung ke folder Latar di Google Drive atau pilih dari aset novel ini. Kosongkan untuk mengikuti latar bawaan babak."
                         />
                       </div>
                       {hasActiveCustomBg && (
@@ -1776,9 +1927,25 @@ export function ScriptStudio({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2.5">
+                    <input
+                      ref={customBgFileRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) =>
+                        void handleDirectDriveFileChange(
+                          'custom_bg',
+                          'latar',
+                          'image',
+                          'Pilih Latar Khusus Dialog',
+                          e,
+                        )
+                      }
+                      className="hidden"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2.5">
                       {hasActiveCustomBg && (
-                        <div className="w-20 aspect-video rounded-md overflow-hidden bg-[#0E1117] border border-white/15 shrink-0">
+                        <div className="w-24 aspect-video rounded-md overflow-hidden bg-[#0E1117] border border-white/15 shrink-0">
                           <img
                             src={resolvePlayableImageUrl(activeLine.customBackgroundUrl)}
                             alt="Pratinjau latar khusus"
@@ -1793,26 +1960,53 @@ export function ScriptStudio({
                           />
                         </div>
                       )}
-                      <input
-                        type="text"
-                        value={activeLine.customBackgroundUrl ?? ''}
-                        onChange={(e) => {
-                          const res = normalizeImageUrl(e.target.value);
-                          if (res.convertedFromGitHub) {
-                            setCustomBgNotice('Tautan GitHub dikonversi otomatis ke raw image.');
-                          } else if (res.convertedFromGDrive) {
-                            setCustomBgNotice('Tautan Google Drive dikonversi otomatis.');
-                          } else {
-                            setCustomBgNotice(null);
+
+                      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                        <button
+                          type="button"
+                          disabled={driveUploadingTarget === 'custom_bg'}
+                          onClick={() =>
+                            triggerDirectDriveUpload(
+                              'custom_bg',
+                              'latar',
+                              'image',
+                              'Pilih Latar Khusus Dialog',
+                              customBgFileRef,
+                              activeLine.customBackgroundUrl,
+                            )
                           }
-                          updateActiveLine((line) => ({
-                            ...line,
-                            customBackgroundUrl: res.url,
-                          }));
-                        }}
-                        placeholder="Tempel link Google Drive, GitHub, atau URL gambar..."
-                        className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                      />
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                        >
+                          {driveUploadingTarget === 'custom_bg' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {driveUploadingTarget === 'custom_bg'
+                              ? 'Mengunggah...'
+                              : 'Unggah ke Drive'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={driveUploadingTarget === 'custom_bg'}
+                          onClick={() =>
+                            openDrivePickerFor(
+                              'custom_bg',
+                              'latar',
+                              'image',
+                              'Pilih Latar Khusus Dialog',
+                              activeLine.customBackgroundUrl,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          <span>Pilih dari Aset Drive</span>
+                        </button>
+                      </div>
                     </div>
 
                     {customBgNotice && (
@@ -1962,7 +2156,7 @@ export function ScriptStudio({
                       </div>
                     </div>
 
-                    {/* Custom SFX (Hairline separated, single elevation) */}
+                    {/* Custom SFX (Google Drive SFX folder) */}
                     <div className="pt-4 border-t border-white/8 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="inline-flex items-center gap-1.5">
@@ -1970,7 +2164,7 @@ export function ScriptStudio({
                           <label className="text-xs font-medium text-slate-300">SFX Kustom</label>
                           <InfoTooltip
                             align="left"
-                            text="Opsional (menggantikan suara bawaan). Simpan MP3/WAV/OGG di folder public/sfx/ GitHub (isi /sfx/nama.mp3), tempel tautan file GitHub publik, atau Google Drive publik agar bisa dipakai ulang."
+                            text="Opsional (menggantikan suara bawaan). Unggah audio MP3/WAV/OGG langsung ke folder SFX novel ini di Google Drive atau pilih aset SFX yang sudah tersimpan."
                           />
                         </div>
                         {activeLine.customSfxUrl?.trim() && (
@@ -1993,42 +2187,88 @@ export function ScriptStudio({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={activeLine.customSfxUrl ?? ''}
-                          onChange={(e) => {
-                            setCustomSfxError(null);
-                            const normalized = normalizeAudioUrl(e.target.value);
-                            if (normalized.convertedFromGitHub) {
-                              setCustomSfxNotice('Tautan GitHub dikonversi otomatis.');
-                            } else if (normalized.convertedFromGDrive) {
-                              setCustomSfxNotice('Tautan Google Drive dikonversi otomatis.');
-                            } else {
-                              setCustomSfxNotice(null);
-                            }
-                            updateActiveLine((line) => ({
-                              ...line,
-                              customSfxUrl: normalized.url,
-                            }));
-                          }}
-                          placeholder="/sfx/heels.mp3, link GitHub, Google Drive, atau URL audio..."
-                          className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                        />
+                      <input
+                        ref={customSfxFileRef}
+                        type="file"
+                        accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,audio/aac,.mp3,.wav,.ogg,.m4a"
+                        onChange={(e) =>
+                          void handleDirectDriveFileChange(
+                            'sfx',
+                            'sfx',
+                            'audio',
+                            'Pilih SFX Kustom dari Drive',
+                            e,
+                          )
+                        }
+                        className="hidden"
+                      />
+
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          disabled={!activeLine.customSfxUrl?.trim() || customSfxTesting}
-                          onClick={() => void handleTestCustomSfx(activeLine.customSfxUrl)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
-                          title="Tes putar SFX kustom"
+                          disabled={driveUploadingTarget === 'sfx'}
+                          onClick={() =>
+                            triggerDirectDriveUpload(
+                              'sfx',
+                              'sfx',
+                              'audio',
+                              'Pilih SFX Kustom dari Drive',
+                              customSfxFileRef,
+                              activeLine.customSfxUrl,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-xs font-semibold text-white transition-colors whitespace-nowrap"
                         >
-                          {customSfxTesting ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E8B86D]" />
+                          {driveUploadingTarget === 'sfx' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
-                            <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                            <Upload className="w-3.5 h-3.5" />
                           )}
-                          <span>{customSfxTesting ? 'Memuat...' : 'Tes'}</span>
+                          <span>
+                            {driveUploadingTarget === 'sfx'
+                              ? 'Mengunggah...'
+                              : 'Unggah SFX ke Drive'}
+                          </span>
                         </button>
+
+                        <button
+                          type="button"
+                          disabled={driveUploadingTarget === 'sfx'}
+                          onClick={() =>
+                            openDrivePickerFor(
+                              'sfx',
+                              'sfx',
+                              'audio',
+                              'Pilih SFX Kustom dari Drive',
+                              activeLine.customSfxUrl,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          <span>Pilih dari Aset Drive</span>
+                        </button>
+
+                        {activeLine.customSfxUrl?.trim() && (
+                          <button
+                            type="button"
+                            disabled={customSfxTesting}
+                            onClick={() => void handleTestCustomSfx(activeLine.customSfxUrl)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/16 disabled:opacity-50 text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
+                            title="Tes putar SFX kustom"
+                          >
+                            {customSfxTesting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E8B86D]" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                            )}
+                            <span>
+                              {customSfxTesting
+                                ? 'Memuat...'
+                                : `Tes (${deriveAudioLabel(activeLine.customSfxUrl)})`}
+                            </span>
+                          </button>
+                        )}
                       </div>
 
                       {customSfxError ? (
@@ -2100,7 +2340,7 @@ export function ScriptStudio({
                   </div>
                 )}
 
-                {/* TAB 4: FEATURED MEDIA INSERT (PHOTO OR YOUTUBE) */}
+                {/* TAB 4: FEATURED MEDIA INSERT (GOOGLE DRIVE PHOTO OR YOUTUBE VIDEO) */}
                 {lineTab === 'media' && (
                   <div className="p-5 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2110,7 +2350,7 @@ export function ScriptStudio({
                         </span>
                         <InfoTooltip
                           align="left"
-                          text="Tampilkan foto berukuran besar (Google Drive, GitHub, atau URL) atau video YouTube interaktif di atas panggung tanpa menutupi latar sepenuhnya."
+                          text="Tampilkan foto dari Google Drive (folder Media) atau video YouTube interaktif di atas panggung tanpa menutupi latar sepenuhnya."
                         />
                         {activeFeaturedYoutubeId && (
                           <span className="text-[11px] font-medium text-[#73C29B]">· YouTube</span>
@@ -2121,6 +2361,7 @@ export function ScriptStudio({
                           type="button"
                           onClick={() => {
                             setFeaturedPhotoGdriveNotice(null);
+                            setYoutubeMediaDraft('');
                             updateActiveLine((line) => ({
                               ...line,
                               featuredImageUrl: '',
@@ -2134,42 +2375,40 @@ export function ScriptStudio({
                       )}
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                      <input
-                        type="text"
-                        value={activeLine.featuredImageUrl ?? ''}
-                        onChange={(e) => {
-                          const rawValue = e.target.value;
-                          const ytId = extractYouTubeVideoId(rawValue);
-                          if (ytId) {
-                            setFeaturedPhotoGdriveNotice('Video YouTube terdeteksi.');
-                            updateActiveLine((line) => ({
-                              ...line,
-                              featuredImageUrl: getYouTubeCanonicalUrl(ytId),
-                              featuredImagePosition: line.featuredImagePosition ?? 'center',
-                            }));
-                            return;
-                          }
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setMediaInputMode('photo')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            mediaInputMode === 'photo'
+                              ? 'bg-[#DC4C3E] text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Image className="w-3 h-3" />
+                          <span>Foto (Drive)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMediaInputMode('youtube');
+                            setYoutubeMediaDraft(
+                              activeFeaturedYoutubeId ? activeLine.featuredImageUrl ?? '' : '',
+                            );
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            mediaInputMode === 'youtube'
+                              ? 'bg-[#DC4C3E] text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Video className="w-3 h-3" />
+                          <span>Video YouTube</span>
+                        </button>
+                      </div>
 
-                          const res = normalizeImageUrl(rawValue);
-                          if (res.convertedFromGitHub) {
-                            setFeaturedPhotoGdriveNotice('Tautan GitHub dikonversi otomatis.');
-                          } else if (res.convertedFromGDrive) {
-                            setFeaturedPhotoGdriveNotice('Tautan Google Drive dikonversi otomatis.');
-                          } else {
-                            setFeaturedPhotoGdriveNotice(null);
-                          }
-                          updateActiveLine((line) => ({
-                            ...line,
-                            featuredImageUrl: res.url,
-                            featuredImagePosition: line.featuredImagePosition ?? 'center',
-                          }));
-                        }}
-                        placeholder="Tempel URL foto, Google Drive, GitHub, atau link YouTube..."
-                        className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
-                      />
-
-                      <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10 shrink-0 self-start sm:self-auto">
+                      <div className="inline-flex rounded-lg bg-[#0E1117] p-0.5 border border-white/10 shrink-0">
                         {POSITIONS.map((pos) => {
                           const activePos = activeLine.featuredImagePosition ?? 'center';
                           return (
@@ -2194,6 +2433,122 @@ export function ScriptStudio({
                         })}
                       </div>
                     </div>
+
+                    <input
+                      ref={mediaPhotoFileRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) =>
+                        void handleDirectDriveFileChange(
+                          'media',
+                          'media',
+                          'image',
+                          'Pilih Foto Sisipan dari Drive',
+                          e,
+                        )
+                      }
+                      className="hidden"
+                    />
+
+                    {mediaInputMode === 'photo' ? (
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {activeLine.featuredImageUrl?.trim() && !activeFeaturedYoutubeId && (
+                          <div className="w-20 h-14 rounded-md overflow-hidden bg-[#0E1117] border border-white/15 shrink-0">
+                            <img
+                              src={resolvePlayableImageUrl(activeLine.featuredImageUrl)}
+                              alt="Pratinjau foto sisipan"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                                if (fallback && e.currentTarget.src !== fallback) {
+                                  e.currentTarget.src = fallback;
+                                }
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={driveUploadingTarget === 'media'}
+                          onClick={() =>
+                            triggerDirectDriveUpload(
+                              'media',
+                              'media',
+                              'image',
+                              'Pilih Foto Sisipan dari Drive',
+                              mediaPhotoFileRef,
+                              activeFeaturedYoutubeId ? undefined : activeLine.featuredImageUrl,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                        >
+                          {driveUploadingTarget === 'media' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {driveUploadingTarget === 'media'
+                              ? 'Mengunggah...'
+                              : 'Unggah Foto ke Drive'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={driveUploadingTarget === 'media'}
+                          onClick={() =>
+                            openDrivePickerFor(
+                              'media',
+                              'media',
+                              'image',
+                              'Pilih Foto Sisipan dari Drive',
+                              activeFeaturedYoutubeId ? undefined : activeLine.featuredImageUrl,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          <span>Pilih dari Aset Drive</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <input
+                          type="url"
+                          value={youtubeMediaDraft}
+                          onChange={(e) => {
+                            const rawValue = e.target.value;
+                            setYoutubeMediaDraft(rawValue);
+                            const trimmed = rawValue.trim();
+                            if (!trimmed) {
+                              setFeaturedPhotoGdriveNotice(null);
+                              updateActiveLine((line) => ({
+                                ...line,
+                                featuredImageUrl: '',
+                              }));
+                              return;
+                            }
+                            const ytId = extractYouTubeVideoId(trimmed);
+                            if (ytId) {
+                              setFeaturedPhotoGdriveNotice('Video YouTube valid dan siap diputar.');
+                              updateActiveLine((line) => ({
+                                ...line,
+                                featuredImageUrl: getYouTubeCanonicalUrl(ytId),
+                                featuredImagePosition: line.featuredImagePosition ?? 'center',
+                              }));
+                            } else {
+                              setFeaturedPhotoGdriveNotice(
+                                'Masukkan tautan YouTube yang valid (youtu.be atau youtube.com/watch). Untuk foto, gunakan tab Foto (Drive).',
+                              );
+                            }
+                          }}
+                          placeholder="https://youtu.be/... atau https://www.youtube.com/watch?v=..."
+                          className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                        />
+                      </div>
+                    )}
 
                     {featuredPhotoGdriveNotice && (
                       <p className="text-[11px] text-[#73C29B]">{featuredPhotoGdriveNotice}</p>
@@ -2402,7 +2757,7 @@ export function ScriptStudio({
                 </div>
               </div>
 
-              {/* Scene Background Music (BGM) — Hairline separated */}
+              {/* Scene Background Music (BGM) — Google Drive BGM folder */}
               <div className="pt-4 border-t border-white/8 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5">
@@ -2410,7 +2765,7 @@ export function ScriptStudio({
                     <label className="text-xs font-medium text-slate-200">Musik Latar Babak</label>
                     <InfoTooltip
                       align="right"
-                      text="Dukung Google Drive (MP3/OGG/WAV) izin publik, tautan file GitHub publik, atau musik terunggah."
+                      text="Unggah musik latar (MP3/OGG/WAV) langsung ke folder BGM novel ini di Google Drive atau pilih dari aset BGM yang sudah tersimpan."
                     />
                   </div>
                   {activeScene.musicUrl && (
@@ -2429,23 +2784,63 @@ export function ScriptStudio({
                 </div>
 
                 <input
-                  type="text"
-                  value={activeScene.musicUrl ?? ''}
-                  onChange={(e) => {
-                    stopPreviewMusic();
-                    const normalized = normalizeAudioUrl(e.target.value);
-                    if (normalized.convertedFromGitHub) {
-                      setMusicGdriveNotice('Tautan GitHub dikonversi otomatis.');
-                    } else if (normalized.convertedFromGDrive) {
-                      setMusicGdriveNotice('Tautan Google Drive dikonversi otomatis.');
-                    } else {
-                      setMusicGdriveNotice(null);
-                    }
-                    updateActiveScene((scene) => ({ ...scene, musicUrl: normalized.url }));
-                  }}
-                  placeholder="Link Google Drive, GitHub, atau URL MP3..."
-                  className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                  ref={bgmFileRef}
+                  type="file"
+                  accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,audio/aac,.mp3,.wav,.ogg,.m4a"
+                  onChange={(e) =>
+                    void handleDirectDriveFileChange(
+                      'bgm',
+                      'bgm',
+                      'audio',
+                      'Pilih Musik Latar (BGM) dari Drive',
+                      e,
+                    )
+                  }
+                  className="hidden"
                 />
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={driveUploadingTarget === 'bgm'}
+                    onClick={() =>
+                      triggerDirectDriveUpload(
+                        'bgm',
+                        'bgm',
+                        'audio',
+                        'Pilih Musik Latar (BGM) dari Drive',
+                        bgmFileRef,
+                        activeScene.musicUrl,
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                  >
+                    {driveUploadingTarget === 'bgm' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>{driveUploadingTarget === 'bgm' ? 'Unggah...' : 'Unggah BGM'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={driveUploadingTarget === 'bgm'}
+                    onClick={() =>
+                      openDrivePickerFor(
+                        'bgm',
+                        'bgm',
+                        'audio',
+                        'Pilih Musik Latar (BGM) dari Drive',
+                        activeScene.musicUrl,
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-[#E8B86D]" />
+                    <span>Aset Drive</span>
+                  </button>
+                </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {READY_AUDIO_TRACKS.map((track) => {
@@ -2999,6 +3394,49 @@ export function ScriptStudio({
                 );
               })()}
 
+              {/* Google Drive Asset Folder & Legacy External Asset Sync */}
+              <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5">
+                    <FolderSync className="w-3.5 h-3.5 text-[#E8B86D]" />
+                    <span className="text-xs font-medium text-slate-200">
+                      Aset Google Drive &amp; Sinkronisasi
+                    </span>
+                    <InfoTooltip
+                      align="left"
+                      text="Semua gambar, SFX, dan BGM yang diunggah tersimpan otomatis di 5 subfolder khusus novel ini dengan izin publik. Gunakan Sync untuk menyalin tautan GitHub atau Drive lama ke folder baru."
+                    />
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium ${
+                      driveConnected ? 'text-[#73C29B]' : 'text-slate-400'
+                    }`}
+                  >
+                    {driveConnected ? 'Drive Terhubung' : 'Belum Terhubung'}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-400 font-mono truncate">
+                  {DRIVE_ROOT_FOLDER_NAME} / {sanitizeFolderName(project.title, 'Novel Tanpa Judul')}{' '}
+                  (Karakter · Latar · Media · SFX · BGM)
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!driveConnected && <GoogleDriveConnectButton compact />}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowProjectSettings(false);
+                      setShowDriveSyncModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/16 text-xs font-medium text-white transition-colors whitespace-nowrap"
+                  >
+                    <FolderSync className="w-3.5 h-3.5 text-[#E8B86D]" />
+                    <span>Sync Aset Novel Lama ke Drive</span>
+                  </button>
+                </div>
+              </div>
+
               {importError && (
                 <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
                   {importError}
@@ -3174,6 +3612,29 @@ export function ScriptStudio({
             </form>
           </div>
         </div>
+      )}
+
+      {/* ACTIVE-NOVEL GOOGLE DRIVE ASSET PICKER MODAL */}
+      {drivePickerState && (
+        <DriveAssetPickerModal
+          project={project}
+          initialCategory={drivePickerState.category}
+          acceptKind={drivePickerState.kind}
+          title={drivePickerState.title}
+          currentUrl={drivePickerState.currentUrl}
+          onSelect={(asset) => applyDriveAssetToTarget(drivePickerState.target, asset)}
+          onClose={() => setDrivePickerState(null)}
+        />
+      )}
+
+      {/* LEGACY EXTERNAL ASSET SYNC TO GOOGLE DRIVE MODAL */}
+      {showDriveSyncModal && (
+        <DriveSyncModal
+          project={project}
+          onApplySyncedProject={(updated) => onUpdateProject(() => updated)}
+          onOpenPublishModal={onOpenPublishModal}
+          onClose={() => setShowDriveSyncModal(false)}
+        />
       )}
     </div>
   );

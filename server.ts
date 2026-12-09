@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
+import { handleFetchExternalAssetRequest } from './api/fetch-external-asset.ts';
 import { handleGdriveAudioRequest } from './api/gdrive-audio.ts';
 import { handleVisitorKeyRequest } from './api/visitor-key.ts';
 
@@ -30,6 +31,11 @@ async function startServer() {
   });
   app.all('/api/gdrive-audio/:fileId', (req, res) => {
     void handleGdriveAudioRequest(req, res, String(req.params.fileId ?? ''));
+  });
+
+  // Safe allowlisted external asset fetcher (GitHub & public Google Drive) for legacy novel sync
+  app.get('/api/fetch-external-asset', (req, res) => {
+    void handleFetchExternalAssetRequest(req, res);
   });
 
   if (!IS_PROD) {

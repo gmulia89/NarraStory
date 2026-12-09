@@ -294,7 +294,7 @@ export function PublishModal({
 
               {replacedNotice > 0 && (
                 <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3.5 py-2.5 leading-relaxed">
-                  {replacedNotice} gambar unggahan lokal diganti ke ilustrasi bawaan agar ukuran data cloud tetap ringan. Gunakan URL gambar <code className="font-mono">https://</code> di menu Karakter atau Latar untuk gambar kustom daring.
+                  {replacedNotice} gambar unggahan lokal lama diganti ke ilustrasi bawaan agar ukuran data cloud tetap ringan. Unggah gambar melalui Google Drive di menu Karakter atau Latar agar tersimpan permanen.
                 </p>
               )}
 

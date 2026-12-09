@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { BookOpen, LogIn, LogOut } from 'lucide-react';
-import { auth, signInWithGoogle, signOutUser } from './firebase';
+import { BookOpen, CheckCircle2, HardDrive, Loader2, LogIn, LogOut } from 'lucide-react';
+import { auth, connectGoogleDrive, signInWithGoogle, signOutUser } from './firebase';
+import { useDriveConnected } from './components/GoogleDriveConnectButton';
 import type { AppView, VNProject, VNSaveSlot } from './types/vn';
 import { createStarterProject } from './data/starterProject';
 import {
@@ -44,7 +45,9 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [driveConnecting, setDriveConnecting] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const driveConnected = useDriveConnected();
 
   const [projects, setProjects] = useState<VNProject[]>(() => loadProjects());
   const [activeProjectId, setActiveProjectId] = useState<string>(() =>
@@ -176,6 +179,23 @@ export default function App() {
       setAuthNotice('Gagal masuk dengan Google. Pastikan popup tidak diblokir peramban.');
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleConnectDriveHeader = async () => {
+    if (driveConnecting || !isOwner) return;
+    setDriveConnecting(true);
+    setAuthNotice(null);
+    try {
+      await connectGoogleDrive();
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.includes('popup-closed')
+          ? 'Jendela sambung Google Drive ditutup sebelum selesai.'
+          : 'Gagal menghubungkan Google Drive. Pastikan popup tidak diblokir peramban.';
+      setAuthNotice(msg);
+    } finally {
+      setDriveConnecting(false);
     }
   };
 
@@ -418,9 +438,38 @@ export default function App() {
           <div className="flex items-center gap-2.5 shrink-0">
             {user ? (
               <>
-                <span className="hidden md:inline text-xs text-slate-400 truncate max-w-[190px]">
+                <span className="hidden lg:inline text-xs text-slate-400 truncate max-w-[170px]">
                   {user.displayName || user.email} · {isOwner ? 'Pemilik' : 'Pembaca'}
                 </span>
+                {isOwner &&
+                  (driveConnected ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#73C29B]/12 border border-[#73C29B]/30 text-[11px] sm:text-xs font-medium text-[#73C29B] whitespace-nowrap shrink-0"
+                      title="Tersinkron dengan Google Drive (Narra Story Assets siap untuk unggah & sync)"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Drive Aktif</span>
+                      <span className="sm:hidden">Drive</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={driveConnecting}
+                      onClick={() => void handleConnectDriveHeader()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#E8B86D]/12 hover:bg-[#E8B86D]/20 border border-[#E8B86D]/35 disabled:opacity-60 text-[11px] sm:text-xs font-medium text-[#E8B86D] transition-colors whitespace-nowrap shrink-0"
+                      title="Hubungkan Google Drive agar bisa unggah langsung & sync aset novel"
+                    >
+                      {driveConnecting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {driveConnecting ? 'Menghubungkan...' : 'Hubungkan Drive'}
+                      </span>
+                      <span className="sm:hidden">Drive</span>
+                    </button>
+                  ))}
                 <button
                   type="button"
                   disabled={authBusy}
