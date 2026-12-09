@@ -127,10 +127,12 @@ function clampString(val: string | undefined | null, maxLen: number, fallback = 
 
 function sanitizeImageUrl(url: string, fallbackUrl: string): { url: string; replaced: boolean } {
   const normalized = normalizeImageUrl(url ?? '').url;
-  if (!normalized) return { url: '', replaced: false };
+  if (!normalized || normalized.includes('..')) return { url: '', replaced: false };
   if (
     normalized.length <= 600 &&
-    (normalized.startsWith('/src/assets/') || normalized.startsWith('https://'))
+    (normalized.startsWith('/src/assets/') ||
+      normalized.startsWith('/assets/') ||
+      normalized.startsWith('https://'))
   ) {
     return { url: normalized, replaced: false };
   }
@@ -433,6 +435,13 @@ export async function publishNovelProject(
 
     const sanitizeSceneLines = (sc: VNScene) =>
       sc.lines.slice(0, 100).map((ln, li) => {
+        const rawCustomBg = ln.customBackgroundUrl?.trim() ?? '';
+        let customBgUrl = '';
+        if (rawCustomBg) {
+          const customBgRes = sanitizeImageUrl(rawCustomBg, '');
+          if (customBgRes.replaced) replacedLocalImages++;
+          customBgUrl = customBgRes.url;
+        }
         const rawFeatured = ln.featuredImageUrl?.trim() ?? '';
         const ytFeaturedId = rawFeatured ? extractYouTubeVideoId(rawFeatured) : null;
         let featuredMediaUrl = '';
@@ -467,6 +476,7 @@ export async function publishNovelProject(
             flipX: Boolean(stc.flipX),
           })),
           effect: safeEffect,
+          customBackgroundUrl: customBgUrl,
           featuredImageUrl: featuredMediaUrl,
           featuredImagePosition: safePosition,
           soundEffect: safeSfx,

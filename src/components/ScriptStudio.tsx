@@ -16,7 +16,9 @@ import {
   FolderPlus,
   GitBranch,
   Globe,
+  HelpCircle,
   Image,
+  ImagePlus,
   Loader2,
   Music,
   Pause,
@@ -59,8 +61,10 @@ import { createId, exportProjectJson } from '../utils/storage';
 import {
   diagnoseAudioFailure,
   getAudioPlaybackCandidates,
+  getGoogleDriveFallbackUrl,
   normalizeAudioUrl,
   normalizeImageUrl,
+  resolvePlayableImageUrl,
 } from '../utils/imageUrl';
 import { vnSound } from '../utils/soundFx';
 import {
@@ -112,6 +116,39 @@ const FILTERS: { value: BackgroundFilter; label: string }[] = [
   { value: 'sepia', label: 'Sepia' },
 ];
 
+function InfoTooltip({
+  text,
+  align = 'center',
+}: {
+  text: string;
+  align?: 'left' | 'center' | 'right';
+}) {
+  const alignClass =
+    align === 'left'
+      ? 'left-0'
+      : align === 'right'
+        ? 'right-0'
+        : 'left-1/2 -translate-x-1/2';
+
+  return (
+    <span className="relative inline-flex items-center group align-middle">
+      <button
+        type="button"
+        aria-label={text}
+        className="inline-flex items-center justify-center p-0.5 rounded text-slate-500 hover:text-[#E8B86D] focus-visible:text-[#E8B86D] focus-visible:outline-none transition-colors"
+      >
+        <HelpCircle className="w-3.5 h-3.5" />
+      </button>
+      <span
+        role="tooltip"
+        className={`pointer-events-none absolute bottom-full mb-2 ${alignClass} z-50 w-56 sm:w-64 rounded-lg bg-[#0A0D13] border border-white/15 px-3 py-2 text-[11px] font-normal normal-case tracking-normal text-slate-200 leading-relaxed shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all duration-150`}
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
 export function ScriptStudio({
   project,
   projects,
@@ -133,7 +170,9 @@ export function ScriptStudio({
   const [selectedLineIndex, setSelectedLineIndex] = useState<number>(0);
   const [previewChoices, setPreviewChoices] = useState<boolean>(false);
   const [leftTab, setLeftTab] = useState<'lines' | 'scenes'>('lines');
-  const [lineTab, setLineTab] = useState<'characters' | 'effects' | 'media'>('characters');
+  const [lineTab, setLineTab] = useState<'characters' | 'background' | 'effects' | 'media'>(
+    'characters',
+  );
   const [rightTab, setRightTab] = useState<'scene' | 'branches'>('scene');
   const [collapsedChapters, setCollapsedChapters] = useState<Record<string, boolean>>({});
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
@@ -146,6 +185,7 @@ export function ScriptStudio({
   const [importError, setImportError] = useState<string | null>(null);
   const [previewCoverYoutube, setPreviewCoverYoutube] = useState<boolean>(false);
   const [musicGdriveNotice, setMusicGdriveNotice] = useState<string | null>(null);
+  const [customBgNotice, setCustomBgNotice] = useState<string | null>(null);
   const [featuredPhotoGdriveNotice, setFeaturedPhotoGdriveNotice] = useState<string | null>(null);
   const [customSfxNotice, setCustomSfxNotice] = useState<string | null>(null);
   const [customSfxError, setCustomSfxError] = useState<string | null>(null);
@@ -183,6 +223,7 @@ export function ScriptStudio({
   }, [activeScene?.id]);
 
   useEffect(() => {
+    setCustomBgNotice(null);
     setFeaturedPhotoGdriveNotice(null);
     setCustomSfxNotice(null);
     setCustomSfxError(null);
@@ -237,6 +278,18 @@ export function ScriptStudio({
       return decoded.slice(0, 28) || 'SFX Kustom';
     } catch {
       return lastSeg.slice(0, 28) || 'SFX Kustom';
+    }
+  };
+
+  const deriveImageLabel = (rawUrl: string): string => {
+    const cleaned = rawUrl.trim().split('?')[0].split('#')[0];
+    const lastSeg = cleaned.split('/').filter(Boolean).pop() ?? '';
+    if (!lastSeg || rawUrl.includes('googleusercontent.com/d/')) return 'Latar GDrive';
+    try {
+      const decoded = decodeURIComponent(lastSeg).replace(/\.(png|jpe?g|webp|gif|avif)$/i, '');
+      return decoded.slice(0, 24) || 'Latar Kustom';
+    } catch {
+      return lastSeg.slice(0, 24) || 'Latar Kustom';
     }
   };
 
@@ -690,6 +743,7 @@ export function ScriptStudio({
           ? 'Babak Berikutnya'
           : 'Ulangi Babak';
 
+  const hasActiveCustomBg = Boolean(activeLine?.customBackgroundUrl?.trim());
   const hasActiveEffectsOrSfx = Boolean(
     activeLine &&
       (activeLine.effect !== 'none' ||
@@ -706,7 +760,7 @@ export function ScriptStudio({
       {/* Studio Workspace Grid: Left Outline (276px) + Center Live Stage & Focused Composer + Right Inspector (312px) */}
       <div className="grid grid-cols-1 lg:grid-cols-[276px_minmax(0,1fr)_312px] gap-5 items-start">
         {/* LEFT COLUMN: PROJECT BAR + TABBED DIALOGUE / SCENES OUTLINE */}
-        <aside className="rounded-xl bg-[#151A23] border border-white/8 overflow-hidden flex flex-col">
+        <aside className="rounded-xl bg-[#151A23] border border-white/8 flex flex-col">
           {/* Project Header Summary */}
           <div className="p-4 border-b border-white/8 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -905,10 +959,14 @@ export function ScriptStudio({
                           {ln.text || '(Kosong)'}
                         </p>
                         {(ln.effect !== 'none' ||
+                          Boolean(ln.customBackgroundUrl?.trim()) ||
                           Boolean(ln.featuredImageUrl?.trim()) ||
                           Boolean(ln.customSfxUrl?.trim()) ||
                           (ln.soundEffect && ln.soundEffect !== 'none')) && (
                           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1 text-[10px] text-slate-400">
+                            {ln.customBackgroundUrl?.trim() && (
+                              <span className="text-amber-300">Latar Kustom</span>
+                            )}
                             {ln.effect !== 'none' && (
                               <span>
                                 {STAGE_EFFECTS.find((ef) => ef.value === ln.effect)?.label ?? ln.effect}
@@ -987,15 +1045,20 @@ export function ScriptStudio({
             /* Grouped Bab & Babak Outline */
             <div className="p-3.5 flex-1 flex flex-col min-h-0">
               <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
-                <button
-                  type="button"
-                  onClick={() => handleAddChapter(false)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
-                  title="Buat kategori Bab baru untuk mengelompokkan beberapa babak"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span>Bab Baru</span>
-                </button>
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleAddChapter(false)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>Bab Baru</span>
+                  </button>
+                  <InfoTooltip
+                    align="left"
+                    text="Buat kategori besar Bab untuk mengelompokkan beberapa babak (mis. 1 Bab berisi 4–5 babak)."
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => handleAddScene()}
@@ -1005,13 +1068,6 @@ export function ScriptStudio({
                   <span>Babak Baru</span>
                 </button>
               </div>
-
-              {chapters.length === 0 && (
-                <p className="text-[11px] text-slate-500 px-0.5 mb-2.5 leading-snug">
-                  Gunakan <span className="text-slate-300">Bab Baru</span> untuk mengelompokkan
-                  beberapa babak (mis. Bab 1 berisi 4–5 babak).
-                </p>
-              )}
 
               <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
                 {groupScenesByChapter(project.scenes, chapters).map((group) => {
@@ -1291,9 +1347,9 @@ export function ScriptStudio({
 
           {/* Focused Active Dialogue Composer */}
           {activeLine && (
-            <div className="rounded-xl bg-[#151A23] border border-white/8 overflow-hidden">
+            <div className="rounded-xl bg-[#151A23] border border-white/8">
               {/* Composer Toolbar: Quick Prev/Next + Line Actions + Add Line CTA */}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-white/8 bg-[#121720]/70">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 rounded-t-xl border-b border-white/8 bg-[#121720]/70">
                 <div className="flex items-center gap-2">
                   <div className="inline-flex items-center rounded-lg bg-[#0E1117] border border-white/10 p-0.5">
                     <button
@@ -1400,9 +1456,10 @@ export function ScriptStudio({
                   </div>
 
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1.5">
-                      Nama Khusus (Opsional)
-                    </label>
+                    <div className="flex items-center gap-1 mb-1.5">
+                      <label className="text-xs text-slate-400">Nama Khusus</label>
+                      <InfoTooltip text="Opsional. Mengganti nama pembicara yang tampil di kotak dialog khusus untuk baris ini saja." />
+                    </div>
                     <input
                       type="text"
                       value={activeLine.speakerAlias ?? ''}
@@ -1417,9 +1474,15 @@ export function ScriptStudio({
 
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <label className="text-xs text-slate-400">Isi Dialog / Narasi</label>
+                    <div className="flex items-center gap-1">
+                      <label className="text-xs text-slate-400">Isi Dialog / Narasi</label>
+                      <InfoTooltip
+                        align="left"
+                        text="Tulis percakapan atau narasi dialog ini. Tekan Ctrl+Enter (atau Cmd+Enter) untuk langsung membuat dialog berikutnya."
+                      />
+                    </div>
                     <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                      {activeLine.text.length} karakter · Ctrl+Enter untuk dialog baru
+                      {activeLine.text.length} karakter
                     </span>
                   </div>
                   <textarea
@@ -1435,19 +1498,19 @@ export function ScriptStudio({
                         handleAddLine();
                       }
                     }}
-                    placeholder="Tulis percakapan atau narasi yang akan muncul di kotak dialog..."
+                    placeholder="Tulis percakapan atau narasi..."
                     className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3.5 py-2.5 text-sm text-white leading-relaxed placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E] resize-y"
                   />
                 </div>
               </div>
 
-              {/* TABBED STAGING CONTROLS: Karakter | Efek & Suara | Media Sisipan */}
+              {/* TABBED STAGING CONTROLS: Karakter | Latar | Efek & Suara | Media Sisipan */}
               <div className="border-t border-white/8">
                 <div className="flex items-center border-b border-white/8 px-3 overflow-x-auto">
                   <button
                     type="button"
                     onClick={() => setLineTab('characters')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                       lineTab === 'characters'
                         ? 'border-[#DC4C3E] text-white'
                         : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -1464,8 +1527,24 @@ export function ScriptStudio({
 
                   <button
                     type="button"
+                    onClick={() => setLineTab('background')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                      lineTab === 'background'
+                        ? 'border-[#DC4C3E] text-white'
+                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>Latar</span>
+                    {hasActiveCustomBg && (
+                      <span className="text-[11px] text-[#E8B86D]">· Kustom</span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setLineTab('effects')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                       lineTab === 'effects'
                         ? 'border-[#DC4C3E] text-white'
                         : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -1481,7 +1560,7 @@ export function ScriptStudio({
                   <button
                     type="button"
                     onClick={() => setLineTab('media')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                       lineTab === 'media'
                         ? 'border-[#DC4C3E] text-white'
                         : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -1504,6 +1583,14 @@ export function ScriptStudio({
                 {/* TAB 1: CHARACTERS ON STAGE */}
                 {lineTab === 'characters' && (
                   <div className="p-5 space-y-3.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium text-slate-300">Karakter di Panggung</span>
+                      <InfoTooltip
+                        align="left"
+                        text="Pilih karakter yang tampil pada dialog ini, lalu atur posisi, ekspresi, dan arah hadapnya."
+                      />
+                    </div>
+
                     <div className="flex flex-wrap items-center gap-1.5">
                       {project.characters.length === 0 ? (
                         <button
@@ -1512,7 +1599,7 @@ export function ScriptStudio({
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0E1117] text-[#E8B86D] hover:text-white border border-white/10 transition-colors whitespace-nowrap"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
-                          <span>Belum ada karakter · Tambah di Tab Karakter</span>
+                          <span>Tambah di Tab Karakter</span>
                         </button>
                       ) : (
                         project.characters.map((char) => {
@@ -1538,11 +1625,7 @@ export function ScriptStudio({
                       )}
                     </div>
 
-                    {activeLine.stageCharacters.length === 0 ? (
-                      <p className="text-xs text-slate-500">
-                        Klik nama karakter di atas untuk menampilkannya di panggung pada dialog ini.
-                      </p>
-                    ) : (
+                    {activeLine.stageCharacters.length > 0 && (
                       <div className="divide-y divide-white/8 border-t border-white/8">
                         {activeLine.stageCharacters.map((sc) => {
                           const char = project.characters.find((c) => c.id === sc.characterId);
@@ -1654,12 +1737,163 @@ export function ScriptStudio({
                   </div>
                 )}
 
-                {/* TAB 2: STAGE EFFECT & DIALOGUE SFX (PRESET + CUSTOM) */}
+                {/* TAB 2: CUSTOM PER-DIALOGUE BACKGROUND (GOOGLE DRIVE / GITHUB) */}
+                {lineTab === 'background' && (
+                  <div className="p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-xs font-medium text-slate-300">
+                          Latar Khusus Dialog
+                        </span>
+                        <InfoTooltip
+                          align="left"
+                          text="Ganti gambar latar panggung khusus untuk dialog ini saja. Tempel tautan gambar dari Google Drive (izin publik), GitHub (link file/raw), atau URL https://. Kosongkan untuk mengikuti latar bawaan babak."
+                        />
+                      </div>
+                      {hasActiveCustomBg && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomBgNotice(null);
+                            updateActiveLine((line) => ({
+                              ...line,
+                              customBackgroundUrl: '',
+                            }));
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors whitespace-nowrap"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Pakai Latar Babak</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      {hasActiveCustomBg && (
+                        <div className="w-20 aspect-video rounded-md overflow-hidden bg-[#0E1117] border border-white/15 shrink-0">
+                          <img
+                            src={resolvePlayableImageUrl(activeLine.customBackgroundUrl)}
+                            alt="Pratinjau latar khusus"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                              if (fallback && e.currentTarget.src !== fallback) {
+                                e.currentTarget.src = fallback;
+                              }
+                            }}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <input
+                        type="text"
+                        value={activeLine.customBackgroundUrl ?? ''}
+                        onChange={(e) => {
+                          const res = normalizeImageUrl(e.target.value);
+                          if (res.convertedFromGitHub) {
+                            setCustomBgNotice('Tautan GitHub dikonversi otomatis ke raw image.');
+                          } else if (res.convertedFromGDrive) {
+                            setCustomBgNotice('Tautan Google Drive dikonversi otomatis.');
+                          } else {
+                            setCustomBgNotice(null);
+                          }
+                          updateActiveLine((line) => ({
+                            ...line,
+                            customBackgroundUrl: res.url,
+                          }));
+                        }}
+                        placeholder="Tempel link Google Drive, GitHub, atau URL gambar..."
+                        className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
+                      />
+                    </div>
+
+                    {customBgNotice && (
+                      <p className="text-[11px] text-[#73C29B]">{customBgNotice}</p>
+                    )}
+
+                    {(() => {
+                      const seenUrls = new Set<string>();
+                      const quickBgs: { id: string; label: string; url: string }[] = [];
+
+                      for (const sc of project.scenes) {
+                        for (const ln of sc.lines) {
+                          const u = ln.customBackgroundUrl?.trim();
+                          if (u && !seenUrls.has(u)) {
+                            seenUrls.add(u);
+                            quickBgs.push({
+                              id: `custom-${u}`,
+                              label: deriveImageLabel(u),
+                              url: u,
+                            });
+                          }
+                        }
+                      }
+
+                      for (const bg of project.backgrounds) {
+                        const u = bg.imageUrl?.trim();
+                        if (u && !seenUrls.has(u)) {
+                          seenUrls.add(u);
+                          quickBgs.push({ id: `bg-${bg.id}`, label: bg.name, url: u });
+                        }
+                      }
+
+                      if (quickBgs.length === 0) return null;
+                      return (
+                        <div className="pt-1 flex flex-wrap gap-1.5">
+                          {quickBgs.slice(0, 10).map((item) => {
+                            const isChosen =
+                              activeLine.customBackgroundUrl?.trim() === item.url.trim();
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setCustomBgNotice(null);
+                                  updateActiveLine((line) => ({
+                                    ...line,
+                                    customBackgroundUrl: isChosen ? '' : item.url,
+                                  }));
+                                }}
+                                className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors max-w-[180px] ${
+                                  isChosen
+                                    ? 'bg-[#E8B86D]/18 border-[#E8B86D]/50 text-white'
+                                    : 'bg-[#0E1117] border-white/10 text-slate-300 hover:border-white/20 hover:text-white'
+                                }`}
+                              >
+                                <img
+                                  src={resolvePlayableImageUrl(item.url)}
+                                  alt={item.label}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                                    if (fallback && e.currentTarget.src !== fallback) {
+                                      e.currentTarget.src = fallback;
+                                    }
+                                  }}
+                                  className="w-6 h-4 rounded object-cover shrink-0 bg-black/40"
+                                />
+                                <span className="truncate">{item.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* TAB 3: STAGE EFFECT & DIALOGUE SFX (PRESET + CUSTOM) */}
                 {lineTab === 'effects' && (
                   <div className="p-5 space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1.5">Efek Panggung</label>
+                        <div className="flex items-center gap-1 mb-1.5">
+                          <label className="text-xs text-slate-400">Efek Panggung</label>
+                          <InfoTooltip
+                            align="left"
+                            text="Efek atmosfer visual khusus saat dialog ini tampil (bokeh, hujan, kelopak bunga, kilatan, getaran, dll)."
+                          />
+                        </div>
                         <select
                           value={activeLine.effect}
                           onChange={(e) =>
@@ -1679,9 +1913,10 @@ export function ScriptStudio({
                       </div>
 
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1.5">
-                          Suara Pembuka (Preset)
-                        </label>
+                        <div className="flex items-center gap-1 mb-1.5">
+                          <label className="text-xs text-slate-400">Suara Pembuka</label>
+                          <InfoTooltip text="Efek suara bawaan yang otomatis berbunyi saat dialog ini mulai ditampilkan." />
+                        </div>
                         <div className="flex items-center gap-2">
                           <select
                             value={activeLine.soundEffect ?? 'none'}
@@ -1710,7 +1945,7 @@ export function ScriptStudio({
                             disabled={!activeLine.soundEffect || activeLine.soundEffect === 'none'}
                             onClick={() => vnSound.playDialogueSfx(activeLine.soundEffect, true)}
                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-white transition-colors shrink-0 whitespace-nowrap"
-                            title="Dengar pratinjau preset suara pembuka dialog"
+                            title="Tes suara bawaan"
                           >
                             <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
                             <span>Tes</span>
@@ -1722,11 +1957,15 @@ export function ScriptStudio({
                     {/* Custom SFX (Hairline separated, single elevation) */}
                     <div className="pt-4 border-t border-white/8 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                        <div className="inline-flex items-center gap-1.5">
                           <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
-                          <span>SFX Kustom (GitHub / Google Drive / URL)</span>
-                        </label>
-                        {activeLine.customSfxUrl?.trim() ? (
+                          <label className="text-xs font-medium text-slate-300">SFX Kustom</label>
+                          <InfoTooltip
+                            align="left"
+                            text="Opsional (menggantikan suara bawaan). Simpan MP3/WAV/OGG di folder public/sfx/ GitHub (isi /sfx/nama.mp3), tempel tautan file GitHub publik, atau Google Drive publik agar bisa dipakai ulang."
+                          />
+                        </div>
+                        {activeLine.customSfxUrl?.trim() && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1743,10 +1982,6 @@ export function ScriptStudio({
                             <X className="w-3 h-3" />
                             <span>Hapus SFX</span>
                           </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-500">
-                            Opsional · menggantikan preset
-                          </span>
                         )}
                       </div>
 
@@ -1758,13 +1993,9 @@ export function ScriptStudio({
                             setCustomSfxError(null);
                             const normalized = normalizeAudioUrl(e.target.value);
                             if (normalized.convertedFromGitHub) {
-                              setCustomSfxNotice(
-                                'Tautan GitHub otomatis dikonversi ke raw audio agar langsung diputar.',
-                              );
+                              setCustomSfxNotice('Tautan GitHub dikonversi otomatis.');
                             } else if (normalized.convertedFromGDrive) {
-                              setCustomSfxNotice(
-                                'Tautan Google Drive otomatis dikonversi. Pastikan izin file publik.',
-                              );
+                              setCustomSfxNotice('Tautan Google Drive dikonversi otomatis.');
                             } else {
                               setCustomSfxNotice(null);
                             }
@@ -1773,7 +2004,7 @@ export function ScriptStudio({
                               customSfxUrl: normalized.url,
                             }));
                           }}
-                          placeholder="/sfx/heels.mp3, link GitHub, Google Drive, atau URL MP3/WAV..."
+                          placeholder="/sfx/heels.mp3, link GitHub, Google Drive, atau URL audio..."
                           className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
                         />
                         <button
@@ -1796,14 +2027,7 @@ export function ScriptStudio({
                         <p className="text-[11px] text-red-400 leading-snug">{customSfxError}</p>
                       ) : customSfxNotice ? (
                         <p className="text-[11px] text-[#73C29B] leading-snug">{customSfxNotice}</p>
-                      ) : (
-                        <p className="text-[11px] text-slate-500 leading-snug">
-                          Simpan MP3/WAV/OGG di folder{' '}
-                          <code className="font-mono text-slate-400">public/sfx/</code> GitHub (isi{' '}
-                          <code className="font-mono text-slate-400">/sfx/nama.mp3</code>) atau
-                          tempel tautan file GitHub publik agar bisa dipakai ulang.
-                        </p>
-                      )}
+                      ) : null}
 
                       {(() => {
                         const seenUrls = new Set<string>();
@@ -1829,11 +2053,7 @@ export function ScriptStudio({
 
                         if (reusableSfx.length === 0) return null;
                         return (
-                          <div className="pt-1 space-y-1.5">
-                            <span className="block text-[11px] text-slate-500">
-                              Pakai ulang SFX tersimpan:
-                            </span>
-                            <div className="flex flex-wrap gap-1.5">
+                          <div className="pt-1 flex flex-wrap gap-1.5">
                               {reusableSfx.slice(0, 10).map((item) => {
                                 const isSelected = activeLine.customSfxUrl?.trim() === item.url;
                                 return (
@@ -1865,7 +2085,6 @@ export function ScriptStudio({
                                   </button>
                                 );
                               })}
-                            </div>
                           </div>
                         );
                       })()}
@@ -1873,13 +2092,22 @@ export function ScriptStudio({
                   </div>
                 )}
 
-                {/* TAB 3: FEATURED MEDIA INSERT (PHOTO OR YOUTUBE) */}
+                {/* TAB 4: FEATURED MEDIA INSERT (PHOTO OR YOUTUBE) */}
                 {lineTab === 'media' && (
                   <div className="p-5 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs text-slate-400">
-                        Tampilkan foto besar atau video YouTube di panggung tanpa menutupi latar.
-                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-xs font-medium text-slate-300">
+                          Foto / Video YouTube Sisipan
+                        </span>
+                        <InfoTooltip
+                          align="left"
+                          text="Tampilkan foto berukuran besar (Google Drive, GitHub, atau URL) atau video YouTube interaktif di atas panggung tanpa menutupi latar sepenuhnya."
+                        />
+                        {activeFeaturedYoutubeId && (
+                          <span className="text-[11px] font-medium text-[#73C29B]">· YouTube</span>
+                        )}
+                      </div>
                       {activeLine.featuredImageUrl?.trim() && (
                         <button
                           type="button"
@@ -1906,9 +2134,7 @@ export function ScriptStudio({
                           const rawValue = e.target.value;
                           const ytId = extractYouTubeVideoId(rawValue);
                           if (ytId) {
-                            setFeaturedPhotoGdriveNotice(
-                              'Video YouTube terdeteksi — pembaca dapat menekan Putar langsung di panggung.',
-                            );
+                            setFeaturedPhotoGdriveNotice('Video YouTube terdeteksi.');
                             updateActiveLine((line) => ({
                               ...line,
                               featuredImageUrl: getYouTubeCanonicalUrl(ytId),
@@ -1918,18 +2144,20 @@ export function ScriptStudio({
                           }
 
                           const res = normalizeImageUrl(rawValue);
-                          setFeaturedPhotoGdriveNotice(
-                            res.convertedFromGDrive
-                              ? 'Tautan Google Drive otomatis dikonversi agar tampil langsung di panggung.'
-                              : null,
-                          );
+                          if (res.convertedFromGitHub) {
+                            setFeaturedPhotoGdriveNotice('Tautan GitHub dikonversi otomatis.');
+                          } else if (res.convertedFromGDrive) {
+                            setFeaturedPhotoGdriveNotice('Tautan Google Drive dikonversi otomatis.');
+                          } else {
+                            setFeaturedPhotoGdriveNotice(null);
+                          }
                           updateActiveLine((line) => ({
                             ...line,
                             featuredImageUrl: res.url,
                             featuredImagePosition: line.featuredImagePosition ?? 'center',
                           }));
                         }}
-                        placeholder="Tempel URL foto, Google Drive, atau link YouTube (https://youtu.be/...)"
+                        placeholder="Tempel URL foto, Google Drive, GitHub, atau link YouTube..."
                         className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
                       />
 
@@ -1959,14 +2187,9 @@ export function ScriptStudio({
                       </div>
                     </div>
 
-                    {featuredPhotoGdriveNotice ? (
-                      <p className="text-[11px] text-emerald-400">{featuredPhotoGdriveNotice}</p>
-                    ) : activeFeaturedYoutubeId ? (
-                      <p className="text-[11px] text-emerald-400">
-                        Mode Video YouTube aktif — klik tombol Putar di panggung pratinjau untuk
-                        menguji.
-                      </p>
-                    ) : null}
+                    {featuredPhotoGdriveNotice && (
+                      <p className="text-[11px] text-[#73C29B]">{featuredPhotoGdriveNotice}</p>
+                    )}
 
                     {(() => {
                       const quickAssets: { id: string; label: string; url: string }[] = [
@@ -1987,11 +2210,7 @@ export function ScriptStudio({
                       ];
                       if (quickAssets.length === 0) return null;
                       return (
-                        <div className="pt-1 space-y-1.5">
-                          <span className="block text-[11px] text-slate-500">
-                            Pilih cepat dari gambar proyek:
-                          </span>
-                          <div className="flex flex-wrap gap-1.5">
+                        <div className="pt-1 flex flex-wrap gap-1.5">
                             {quickAssets.slice(0, 8).map((asset) => {
                               const isChosen =
                                 activeLine.featuredImageUrl?.trim() === asset.url.trim();
@@ -2023,7 +2242,6 @@ export function ScriptStudio({
                                 </button>
                               );
                             })}
-                          </div>
                         </div>
                       );
                     })()}
@@ -2035,7 +2253,7 @@ export function ScriptStudio({
         </section>
 
         {/* RIGHT COLUMN: TABBED SCENE & FLOW INSPECTOR */}
-        <aside className="rounded-xl bg-[#151A23] border border-white/8 overflow-hidden">
+        <aside className="rounded-xl bg-[#151A23] border border-white/8">
           <div className="grid grid-cols-2 border-b border-white/8">
             <button
               type="button"
@@ -2084,7 +2302,13 @@ export function ScriptStudio({
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs text-slate-400">Kategori Bab</label>
+                    <div className="inline-flex items-center gap-1">
+                      <label className="text-xs text-slate-400">Kategori Bab</label>
+                      <InfoTooltip
+                        align="right"
+                        text="Kelompokkan babak ini ke dalam kategori besar Bab agar daftar cerita tersusun rapi."
+                      />
+                    </div>
                     <button
                       type="button"
                       onClick={() => handleAddChapter(true)}
@@ -2114,7 +2338,13 @@ export function ScriptStudio({
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs text-slate-400">Latar Tempat</label>
+                    <div className="inline-flex items-center gap-1">
+                      <label className="text-xs text-slate-400">Latar Bawaan Babak</label>
+                      <InfoTooltip
+                        align="right"
+                        text="Latar utama untuk seluruh dialog di babak ini. Bisa diganti per-dialog lewat tab Latar di composer."
+                      />
+                    </div>
                     {project.backgrounds.length === 0 && (
                       <button
                         type="button"
@@ -2167,10 +2397,14 @@ export function ScriptStudio({
               {/* Scene Background Music (BGM) — Hairline separated */}
               <div className="pt-4 border-t border-white/8 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                  <div className="inline-flex items-center gap-1.5">
                     <Music className="w-3.5 h-3.5 text-[#E8B86D]" />
-                    <span>Musik Latar Babak</span>
-                  </label>
+                    <label className="text-xs font-medium text-slate-200">Musik Latar Babak</label>
+                    <InfoTooltip
+                      align="right"
+                      text="Dukung Google Drive (MP3/OGG/WAV) izin publik, tautan file GitHub publik, atau musik terunggah."
+                    />
+                  </div>
                   {activeScene.musicUrl && (
                     <button
                       type="button"
@@ -2192,16 +2426,16 @@ export function ScriptStudio({
                   onChange={(e) => {
                     stopPreviewMusic();
                     const normalized = normalizeAudioUrl(e.target.value);
-                    if (normalized.convertedFromGDrive) {
-                      setMusicGdriveNotice(
-                        'Link Google Drive otomatis dikonversi. Pastikan izin file diatur publik.',
-                      );
-                    } else if (!normalized.isGoogleDrive) {
+                    if (normalized.convertedFromGitHub) {
+                      setMusicGdriveNotice('Tautan GitHub dikonversi otomatis.');
+                    } else if (normalized.convertedFromGDrive) {
+                      setMusicGdriveNotice('Tautan Google Drive dikonversi otomatis.');
+                    } else {
                       setMusicGdriveNotice(null);
                     }
                     updateActiveScene((scene) => ({ ...scene, musicUrl: normalized.url }));
                   }}
-                  placeholder="Link Google Drive MP3, URL https://, atau pilih musik..."
+                  placeholder="Link Google Drive, GitHub, atau URL MP3..."
                   className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#DC4C3E]"
                 />
 
@@ -2230,12 +2464,8 @@ export function ScriptStudio({
                   })}
                 </div>
 
-                {musicGdriveNotice ? (
+                {musicGdriveNotice && (
                   <p className="text-[11px] text-[#73C29B] leading-snug">{musicGdriveNotice}</p>
-                ) : (
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    Dukung Google Drive (MP3/OGG/WAV) publik atau musik terunggah di atas.
-                  </p>
                 )}
 
                 {activeScene.musicUrl && (
@@ -2349,14 +2579,14 @@ export function ScriptStudio({
 
               {activeScene.choices.length === 0 ? (
                 <div className="space-y-3">
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Belum ada cabang pilihan. Setelah dialog terakhir selesai, cerita akan langsung
-                    menuju babak di bawah ini.
-                  </p>
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1.5">
-                      Lanjut Otomatis ke Babak
-                    </label>
+                    <div className="flex items-center gap-1 mb-1.5">
+                      <label className="text-xs text-slate-400">Lanjut Otomatis ke Babak</label>
+                      <InfoTooltip
+                        align="right"
+                        text="Jika tidak ada pilihan cabang, cerita akan langsung berpindah ke babak ini setelah dialog terakhir selesai."
+                      />
+                    </div>
                     <select
                       value={activeScene.nextSceneId ?? ''}
                       onChange={(e) =>
@@ -2578,13 +2808,19 @@ export function ScriptStudio({
                 return (
                   <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label
-                        htmlFor="cover-youtube-input"
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200"
-                      >
+                      <div className="inline-flex items-center gap-1.5">
                         <Video className="w-3.5 h-3.5 text-[#E8B86D]" />
-                        <span>Video Sampul YouTube (Opsional)</span>
-                      </label>
+                        <label
+                          htmlFor="cover-youtube-input"
+                          className="text-xs font-medium text-slate-200"
+                        >
+                          Video Sampul YouTube
+                        </label>
+                        <InfoTooltip
+                          align="left"
+                          text="Opsional. Pembaca di Galeri dan Layar Judul dapat memilih memutar video YouTube ini atau langsung mulai membaca."
+                        />
+                      </div>
                       {trimmedYoutube && (
                         <button
                           type="button"
@@ -2625,14 +2861,12 @@ export function ScriptStudio({
 
                     {hasInvalidYoutube ? (
                       <p className="text-[11px] text-amber-300 leading-relaxed">
-                        Tautan YouTube belum dikenali. Tempel tautan dari youtube.com/watch, youtu.be, atau YouTube Shorts.
+                        Tautan YouTube belum dikenali.
                       </p>
                     ) : ytVideoId ? (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="text-[#73C29B]">
-                            Tautan YouTube valid · Diputar langsung dari YouTube (tanpa beban server)
-                          </span>
+                          <span className="text-[#73C29B]">Tautan YouTube valid</span>
                           <button
                             type="button"
                             onClick={() => setPreviewCoverYoutube((v) => !v)}
@@ -2674,11 +2908,7 @@ export function ScriptStudio({
                           )}
                         </div>
                       </div>
-                    ) : (
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        Pembaca di Galeri dan Layar Judul dapat memilih memutar video YouTube ini atau langsung mulai membaca cerita.
-                      </p>
-                    )}
+                    ) : null}
                   </div>
                 );
               })()}
@@ -2692,13 +2922,19 @@ export function ScriptStudio({
                 return (
                   <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label
-                        htmlFor="wattpad-url-input"
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200"
-                      >
+                      <div className="inline-flex items-center gap-1.5">
                         <BookOpen className="w-3.5 h-3.5 text-[#FF6122]" />
-                        <span>Tautan Cerita Wattpad (Opsional)</span>
-                      </label>
+                        <label
+                          htmlFor="wattpad-url-input"
+                          className="text-xs font-medium text-slate-200"
+                        >
+                          Tautan Cerita Wattpad
+                        </label>
+                        <InfoTooltip
+                          align="left"
+                          text="Opsional. Tombol menuju versi Wattpad akan muncul di Galeri, Layar Judul, dan Splash Akhir Babak."
+                        />
+                      </div>
                       {trimmedWattpad && (
                         <button
                           type="button"
@@ -2735,15 +2971,11 @@ export function ScriptStudio({
 
                     {hasInvalidWattpad ? (
                       <p className="text-[11px] text-amber-300 leading-relaxed">
-                        Gunakan tautan https:// yang valid (contoh: https://www.wattpad.com/story/...).
+                        Gunakan tautan https:// yang valid.
                       </p>
                     ) : parsedWattpad.isValid ? (
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="text-[#73C29B]">
-                          {parsedWattpad.isWattpadDomain
-                            ? 'Tautan Wattpad valid · Tombol akan muncul di Galeri, Layar Judul, & Splash Akhir Babak'
-                            : 'Tautan eksternal valid · Tombol akan muncul di Galeri, Layar Judul, & Splash Akhir Babak'}
-                        </span>
+                        <span className="text-[#73C29B]">Tautan valid</span>
                         <a
                           href={parsedWattpad.url}
                           target="_blank"
@@ -2754,11 +2986,7 @@ export function ScriptStudio({
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
-                    ) : (
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        Tambahkan tautan versi cerita aslimu di Wattpad agar pembaca bisa langsung membuka atau melanjutkan baca di Wattpad saat babak visual novel berakhir.
-                      </p>
-                    )}
+                    ) : null}
                   </div>
                 );
               })()}
@@ -2841,11 +3069,12 @@ export function ScriptStudio({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-6 py-4 border-b border-white/8">
-              <div>
+              <div className="inline-flex items-center gap-1.5">
                 <h3 className="text-base font-semibold text-white">Buat Proyek Novel Baru</h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Proyek novel lama tetap tersimpan dan bisa dipilih kembali kapan saja
-                </p>
+                <InfoTooltip
+                  align="left"
+                  text="Proyek novel lama tetap tersimpan dan bisa dipilih kembali kapan saja melalui pemilih proyek."
+                />
               </div>
               <button
                 type="button"

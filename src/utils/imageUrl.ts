@@ -79,13 +79,16 @@ export function extractGoogleDriveResourceKey(rawUrl: string): string | null {
 export interface NormalizedImageUrlResult {
   url: string;
   convertedFromGDrive: boolean;
+  convertedFromGitHub: boolean;
   isGoogleDrive: boolean;
+  isGitHub: boolean;
   gdriveFileId: string | null;
 }
 
 /**
  * Automatically converts Google Drive share links to direct `lh3.googleusercontent.com/d/{ID}`
- * image URLs so images render directly in <img> tags without external converter websites.
+ * and GitHub file links (`github.com/.../blob/...`) to `raw.githubusercontent.com/...`
+ * so images render directly in <img> tags without external converter websites.
  */
 export function normalizeImageUrl(rawUrl: string): NormalizedImageUrlResult {
   const trimmed = (rawUrl ?? '').trim();
@@ -93,7 +96,21 @@ export function normalizeImageUrl(rawUrl: string): NormalizedImageUrlResult {
     return {
       url: '',
       convertedFromGDrive: false,
+      convertedFromGitHub: false,
       isGoogleDrive: false,
+      isGitHub: false,
+      gdriveFileId: null,
+    };
+  }
+
+  const gh = convertGitHubToRawUrl(trimmed);
+  if (gh.isGitHub) {
+    return {
+      url: gh.url,
+      convertedFromGDrive: false,
+      convertedFromGitHub: gh.converted,
+      isGoogleDrive: false,
+      isGitHub: true,
       gdriveFileId: null,
     };
   }
@@ -103,7 +120,9 @@ export function normalizeImageUrl(rawUrl: string): NormalizedImageUrlResult {
     return {
       url: trimmed,
       convertedFromGDrive: false,
+      convertedFromGitHub: false,
       isGoogleDrive: false,
+      isGitHub: false,
       gdriveFileId: null,
     };
   }
@@ -115,7 +134,9 @@ export function normalizeImageUrl(rawUrl: string): NormalizedImageUrlResult {
   return {
     url: alreadyDirect ? trimmed : directUrl,
     convertedFromGDrive: !alreadyDirect,
+    convertedFromGitHub: false,
     isGoogleDrive: true,
+    isGitHub: false,
     gdriveFileId: fileId,
   };
 }

@@ -547,7 +547,8 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
 
   const speakerName = line?.speakerAlias?.trim() || speaker?.name || null;
 
-  const normalizedBgUrl = resolvePlayableImageUrl(background?.imageUrl);
+  const customLineBgUrl = line?.customBackgroundUrl?.trim() ?? '';
+  const normalizedBgUrl = resolvePlayableImageUrl(customLineBgUrl || background?.imageUrl);
   const [activeBgUrl, setActiveBgUrl] = useState<string>(normalizedBgUrl);
 
   useEffect(() => {
@@ -659,11 +660,14 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
           Desktop (md+): fills the entire 16:9 stage behind the floating bottom dialogue box. */}
       <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-auto md:absolute md:inset-0 overflow-hidden bg-[#0A0D12]">
         {/* Background Layer */}
-        <div key={`${scene.id}-${background?.id}`} className="absolute inset-0 animate-vn-fade">
+        <div
+          key={`${scene.id}-${customLineBgUrl || background?.id || 'nobg'}`}
+          className="absolute inset-0 animate-vn-fade"
+        >
           {activeBgUrl && !bgFailed ? (
             <img
               src={activeBgUrl}
-              alt={background?.name ?? 'Latar'}
+              alt={customLineBgUrl ? 'Latar khusus dialog' : background?.name ?? 'Latar'}
               referrerPolicy="no-referrer"
               onError={() => {
                 const fallback = getGoogleDriveFallbackUrl(activeBgUrl);

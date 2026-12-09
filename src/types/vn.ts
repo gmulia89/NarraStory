@@ -143,7 +143,8 @@ export interface VNDialogueLine {
   text: string;
   stageCharacters: VNStageCharacter[];
   effect: StageEffect;
-  featuredImageUrl?: string; // Optional large insert photo that leaves surrounding background visible
+  customBackgroundUrl?: string; // Optional per-dialogue custom background image (Google Drive, GitHub, or https://)
+  featuredImageUrl?: string; // Optional large insert photo or YouTube video that leaves surrounding background visible
   featuredImagePosition?: CharacterPosition;
   soundEffect?: DialogueSfx;
   customSfxUrl?: string; // Optional custom audio SFX URL (GitHub raw, /sfx/, Google Drive, or https://)
