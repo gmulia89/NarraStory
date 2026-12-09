@@ -63,6 +63,10 @@
         "characterCount": {
           "type": "integer"
         },
+        "chapters": {
+          "type": "array",
+          "description": "Up to 30 chapter (Bab) category definitions for grouping scenes."
+        },
         "characters": {
           "type": "array",
           "description": "Up to 20 character definitions for the novel."
@@ -150,6 +154,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 128
         },
         "backgroundId": {
           "type": "string",

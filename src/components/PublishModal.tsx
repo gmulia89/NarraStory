@@ -169,6 +169,9 @@ export function PublishModal({
             </h3>
             <p className="text-xs text-slate-400 mt-1 line-clamp-2">{project.subtitle}</p>
             <p className="text-xs text-slate-500 mt-2 font-mono tabular-nums">
+              {project.chapters && project.chapters.length > 0
+                ? `${project.chapters.length} bab · `
+                : ''}
               {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
               {project.backgrounds.length} latar
               {extractYouTubeVideoId(project.coverVideoUrl) ? ' · Video YouTube' : ''}

@@ -149,9 +149,16 @@ export interface VNDialogueLine {
   customSfxUrl?: string; // Optional custom audio SFX URL (GitHub raw, /sfx/, Google Drive, or https://)
 }
 
+export interface VNChapter {
+  id: string;
+  title: string;
+  description?: string;
+}
+
 export interface VNScene {
   id: string;
   title: string;
+  chapterId?: string;
   backgroundId: string;
   backgroundFilter: BackgroundFilter;
   transition: SceneTransition;
@@ -172,11 +179,63 @@ export interface VNProject {
   coverVideoUrl?: string;
   wattpadUrl?: string;
   startSceneId: string;
+  chapters?: VNChapter[];
   characters: VNCharacter[];
   backgrounds: VNBackground[];
   scenes: VNScene[];
   updatedAt: string;
   publishedNovelId?: string;
+}
+
+export interface ChapterSceneGroup<T extends { id: string; chapterId?: string }> {
+  chapter: VNChapter | null;
+  chapterIndex: number;
+  scenes: { scene: T; globalIndex: number }[];
+}
+
+export function groupScenesByChapter<T extends { id: string; chapterId?: string }>(
+  scenes: T[],
+  chapters?: VNChapter[],
+): ChapterSceneGroup<T>[] {
+  const validChapters = Array.isArray(chapters) ? chapters : [];
+  if (validChapters.length === 0) {
+    return [
+      {
+        chapter: null,
+        chapterIndex: -1,
+        scenes: scenes.map((scene, globalIndex) => ({ scene, globalIndex })),
+      },
+    ];
+  }
+
+  const chapterMap = new Map<string, { scene: T; globalIndex: number }[]>();
+  validChapters.forEach((ch) => chapterMap.set(ch.id, []));
+  const unassigned: { scene: T; globalIndex: number }[] = [];
+
+  scenes.forEach((scene, globalIndex) => {
+    const cid = scene.chapterId?.trim();
+    if (cid && chapterMap.has(cid)) {
+      chapterMap.get(cid)!.push({ scene, globalIndex });
+    } else {
+      unassigned.push({ scene, globalIndex });
+    }
+  });
+
+  const groups: ChapterSceneGroup<T>[] = validChapters.map((chapter, chapterIndex) => ({
+    chapter,
+    chapterIndex,
+    scenes: chapterMap.get(chapter.id) ?? [],
+  }));
+
+  if (unassigned.length > 0) {
+    groups.push({
+      chapter: null,
+      chapterIndex: -1,
+      scenes: unassigned,
+    });
+  }
+
+  return groups;
 }
 
 export interface VNBacklogEntry {

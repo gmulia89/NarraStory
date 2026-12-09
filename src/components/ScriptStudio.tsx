@@ -4,6 +4,8 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -11,12 +13,14 @@ import {
   ExternalLink,
   FilePlus2,
   FlipHorizontal2,
+  FolderPlus,
   GitBranch,
   Globe,
   Image,
   Loader2,
   Music,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -35,6 +39,7 @@ import {
   DIALOGUE_SFX_OPTIONS,
   STAGE_EFFECTS,
   countCoverCharacters,
+  groupScenesByChapter,
   isCharacterCountedInCover,
   resolveCharacterImage,
   type BackgroundFilter,
@@ -42,6 +47,7 @@ import {
   type CharacterPosition,
   type DialogueSfx,
   type StageEffect,
+  type VNChapter,
   type VNChoice,
   type VNDialogueLine,
   type VNProject,
@@ -129,6 +135,9 @@ export function ScriptStudio({
   const [leftTab, setLeftTab] = useState<'lines' | 'scenes'>('lines');
   const [lineTab, setLineTab] = useState<'characters' | 'effects' | 'media'>('characters');
   const [rightTab, setRightTab] = useState<'scene' | 'branches'>('scene');
+  const [collapsedChapters, setCollapsedChapters] = useState<Record<string, boolean>>({});
+  const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+  const [editingChapterTitle, setEditingChapterTitle] = useState<string>('');
   const [showProjectSettings, setShowProjectSettings] = useState<boolean>(false);
   const [showNewProjectModal, setShowNewProjectModal] = useState<boolean>(false);
   const [newProjectTitle, setNewProjectTitle] = useState<string>('');
@@ -366,12 +375,94 @@ export function ScriptStudio({
     setPreviewChoices(false);
   };
 
-  const handleAddScene = () => {
+  const chapters = project.chapters ?? [];
+
+  const handleAddChapter = (assignToActiveScene = false) => {
+    const newChapterId = createId('bab');
+    const nextNumber = chapters.length + 1;
+    const newChapter: VNChapter = {
+      id: newChapterId,
+      title: `Bab ${nextNumber}`,
+    };
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      chapters: [...(prev.chapters ?? []), newChapter],
+      scenes:
+        assignToActiveScene && activeScene
+          ? prev.scenes.map((sc) =>
+              sc.id === activeScene.id ? { ...sc, chapterId: newChapterId } : sc,
+            )
+          : prev.scenes,
+    }));
+    setCollapsedChapters((prev) => ({ ...prev, [newChapterId]: false }));
+    if (!assignToActiveScene) {
+      setLeftTab('scenes');
+      setEditingChapterId(newChapterId);
+      setEditingChapterTitle(newChapter.title);
+    }
+  };
+
+  const handleCommitChapterRename = (chapterId: string) => {
+    const trimmed = editingChapterTitle.trim();
+    if (trimmed) {
+      onUpdateProject((prev) => ({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        chapters: (prev.chapters ?? []).map((ch) =>
+          ch.id === chapterId ? { ...ch, title: trimmed } : ch,
+        ),
+      }));
+    }
+    setEditingChapterId(null);
+    setEditingChapterTitle('');
+  };
+
+  const handleMoveChapter = (chapterId: string, direction: -1 | 1) => {
+    const idx = chapters.findIndex((c) => c.id === chapterId);
+    const target = idx + direction;
+    if (idx < 0 || target < 0 || target >= chapters.length) return;
+    onUpdateProject((prev) => {
+      const next = [...(prev.chapters ?? [])];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        chapters: next,
+      };
+    });
+  };
+
+  const handleDeleteChapter = (chapterId: string) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      chapters: (prev.chapters ?? []).filter((ch) => ch.id !== chapterId),
+      scenes: prev.scenes.map((sc) =>
+        sc.chapterId === chapterId ? { ...sc, chapterId: undefined } : sc,
+      ),
+    }));
+    if (editingChapterId === chapterId) {
+      setEditingChapterId(null);
+      setEditingChapterTitle('');
+    }
+  };
+
+  const handleAddScene = (explicitChapterId?: string) => {
     const newId = createId('scene');
     const defaultBg = project.backgrounds[0]?.id ?? '';
+    const resolvedChapterId =
+      explicitChapterId !== undefined
+        ? explicitChapterId || undefined
+        : activeScene?.chapterId || undefined;
+    const chapterScenesCount = resolvedChapterId
+      ? project.scenes.filter((s) => s.chapterId === resolvedChapterId).length
+      : project.scenes.length;
     const newScene: VNScene = {
       id: newId,
-      title: `Babak ${project.scenes.length + 1}: Adegan Baru`,
+      title: `Babak ${chapterScenesCount + 1}: Adegan Baru`,
+      chapterId: resolvedChapterId,
       backgroundId: defaultBg,
       backgroundFilter: 'none',
       transition: 'fade',
@@ -394,6 +485,9 @@ export function ScriptStudio({
       updatedAt: new Date().toISOString(),
       scenes: [...prev.scenes, newScene],
     }));
+    if (resolvedChapterId) {
+      setCollapsedChapters((prev) => ({ ...prev, [resolvedChapterId]: false }));
+    }
     handleSelectScene(newId);
   };
 
@@ -652,6 +746,7 @@ export function ScriptStudio({
                 {project.title}
               </h2>
               <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
+                {chapters.length > 0 ? `${chapters.length} bab · ` : ''}
                 {project.scenes.length} babak · {countCoverCharacters(project.characters)} karakter ·{' '}
                 {project.backgrounds.length} latar
                 {extractYouTubeVideoId(project.coverVideoUrl) ? ' · YT' : ''}
@@ -682,7 +777,7 @@ export function ScriptStudio({
             </div>
           </div>
 
-          {/* Active Scene Quick Switcher */}
+          {/* Active Scene Quick Switcher (Grouped by Bab when available) */}
           <div className="px-4 py-3 border-b border-white/8 bg-[#121720]/70 space-y-1.5">
             <label
               htmlFor="quick-scene-select"
@@ -697,15 +792,30 @@ export function ScriptStudio({
                 onChange={(e) => handleSelectScene(e.target.value)}
                 className="flex-1 min-w-0 rounded-lg bg-[#0E1117] border border-white/12 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none focus:border-[#DC4C3E]"
               >
-                {project.scenes.map((scene, idx) => (
-                  <option key={scene.id} value={scene.id}>
-                    {String(idx + 1).padStart(2, '0')} · {scene.title}
-                  </option>
-                ))}
+                {chapters.length > 0
+                  ? groupScenesByChapter(project.scenes, chapters)
+                      .filter((g) => g.scenes.length > 0)
+                      .map((group) => (
+                        <optgroup
+                          key={group.chapter?.id ?? 'unassigned'}
+                          label={group.chapter ? group.chapter.title : 'Belum Masuk Bab'}
+                        >
+                          {group.scenes.map(({ scene, globalIndex }) => (
+                            <option key={scene.id} value={scene.id}>
+                              {String(globalIndex + 1).padStart(2, '0')} · {scene.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))
+                  : project.scenes.map((scene, idx) => (
+                      <option key={scene.id} value={scene.id}>
+                        {String(idx + 1).padStart(2, '0')} · {scene.title}
+                      </option>
+                    ))}
               </select>
               <button
                 type="button"
-                onClick={handleAddScene}
+                onClick={() => handleAddScene()}
                 className="p-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-[#E8B86D] hover:text-white transition-colors shrink-0"
                 title="Tambah babak baru"
                 aria-label="Tambah babak baru"
@@ -715,7 +825,7 @@ export function ScriptStudio({
             </div>
           </div>
 
-          {/* Left Outline Segmented Tabs: Urutan Dialog vs Daftar Babak */}
+          {/* Left Outline Segmented Tabs: Urutan Dialog vs Bab & Babak */}
           <div className="grid grid-cols-2 border-b border-white/8">
             <button
               type="button"
@@ -737,7 +847,8 @@ export function ScriptStudio({
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              Babak <span className="font-mono tabular-nums text-slate-400">({project.scenes.length})</span>
+              {chapters.length > 0 ? 'Bab & Babak' : 'Babak'}{' '}
+              <span className="font-mono tabular-nums text-slate-400">({project.scenes.length})</span>
             </button>
           </div>
 
@@ -873,68 +984,230 @@ export function ScriptStudio({
               </div>
             </div>
           ) : (
-            /* Full Scenes List */
+            /* Grouped Bab & Babak Outline */
             <div className="p-3.5 flex-1 flex flex-col min-h-0">
-              <div className="flex items-center justify-between mb-2.5 px-0.5">
-                <span className="text-[11px] font-medium text-slate-400">
-                  Semua babak cerita
-                </span>
+              <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
                 <button
                   type="button"
-                  onClick={handleAddScene}
+                  onClick={() => handleAddChapter(false)}
                   className="inline-flex items-center gap-1 text-xs font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+                  title="Buat kategori Bab baru untuk mengelompokkan beberapa babak"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>Bab Baru</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddScene()}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#DC4C3E] hover:text-[#F0685A] transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Babak Baru</span>
                 </button>
               </div>
 
-              <div className="space-y-1 max-h-[540px] overflow-y-auto pr-1">
-                {project.scenes.map((scene, idx) => {
-                  const isSelected = scene.id === activeScene.id;
-                  const isStart = scene.id === project.startSceneId;
+              {chapters.length === 0 && (
+                <p className="text-[11px] text-slate-500 px-0.5 mb-2.5 leading-snug">
+                  Gunakan <span className="text-slate-300">Bab Baru</span> untuk mengelompokkan
+                  beberapa babak (mis. Bab 1 berisi 4–5 babak).
+                </p>
+              )}
+
+              <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                {groupScenesByChapter(project.scenes, chapters).map((group) => {
+                  const chap = group.chapter;
+                  const isCollapsed = chap ? Boolean(collapsedChapters[chap.id]) : false;
+                  const isEditingThis = chap ? editingChapterId === chap.id : false;
+
                   return (
                     <div
-                      key={scene.id}
-                      className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 transition-colors border ${
-                        isSelected
-                          ? 'bg-[#1D2432] border-white/15 text-white'
-                          : 'border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
-                      }`}
+                      key={chap?.id ?? 'unassigned'}
+                      className={chap ? 'space-y-1' : 'space-y-1'}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleSelectScene(scene.id);
-                          setLeftTab('lines');
-                        }}
-                        className="flex-1 min-w-0 text-left"
-                      >
-                        <div className="text-xs font-medium truncate">
-                          <span className="font-mono tabular-nums text-slate-500 mr-1.5">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          {scene.title}
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                          {scene.lines.length} dialog
-                          {scene.choices.length > 0 ? ` · ${scene.choices.length} cabang` : ''}
-                          {scene.musicUrl ? ' · Musik' : ''}
-                          {scene.isEnding ? ' · Akhir' : ''}
-                          {isStart ? ' · Awal' : ''}
-                        </div>
-                      </button>
+                      {/* Bab Header (only shown when chapters exist) */}
+                      {chapters.length > 0 && (
+                        <div className="flex items-center justify-between gap-1 px-1.5 py-1.5 rounded-lg bg-[#0E1117]/80 border border-white/8">
+                          {chap ? (
+                            isEditingThis ? (
+                              <form
+                                className="flex-1 flex items-center gap-1 min-w-0"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  handleCommitChapterRename(chap.id);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  maxLength={120}
+                                  value={editingChapterTitle}
+                                  onChange={(e) => setEditingChapterTitle(e.target.value)}
+                                  onBlur={() => handleCommitChapterRename(chap.id)}
+                                  className="flex-1 min-w-0 rounded bg-[#151A23] border border-[#DC4C3E] px-2 py-0.5 text-xs text-white focus:outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  className="p-1 text-emerald-400 hover:text-white shrink-0"
+                                  aria-label="Simpan nama bab"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                              </form>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedChapters((prev) => ({
+                                      ...prev,
+                                      [chap.id]: !prev[chap.id],
+                                    }))
+                                  }
+                                  className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5 text-[#E8B86D] shrink-0" />
+                                  )}
+                                  <span className="text-xs font-semibold text-[#E8B86D] truncate">
+                                    {chap.title}
+                                  </span>
+                                  <span className="text-[10px] font-mono tabular-nums text-slate-500 shrink-0">
+                                    ({group.scenes.length})
+                                  </span>
+                                </button>
 
-                      {project.scenes.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteScene(scene.id)}
-                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-slate-500 hover:text-red-400 transition-opacity"
-                          aria-label={`Hapus ${scene.title}`}
-                          title="Hapus babak"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddScene(chap.id)}
+                                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10"
+                                    title={`Tambah babak di ${chap.title}`}
+                                    aria-label={`Tambah babak di ${chap.title}`}
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingChapterId(chap.id);
+                                      setEditingChapterTitle(chap.title);
+                                    }}
+                                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10"
+                                    title="Ganti nama bab"
+                                    aria-label={`Ganti nama ${chap.title}`}
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                  {chapters.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={group.chapterIndex === 0}
+                                        onClick={() => handleMoveChapter(chap.id, -1)}
+                                        className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
+                                        title="Geser bab ke atas"
+                                        aria-label="Geser bab ke atas"
+                                      >
+                                        <ArrowUp className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={group.chapterIndex === chapters.length - 1}
+                                        onClick={() => handleMoveChapter(chap.id, 1)}
+                                        className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
+                                        title="Geser bab ke bawah"
+                                        aria-label="Geser bab ke bawah"
+                                      >
+                                        <ArrowDown className="w-3 h-3" />
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteChapter(chap.id)}
+                                    className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-white/10"
+                                    title="Hapus kategori bab (babak tetap aman)"
+                                    aria-label={`Hapus ${chap.title}`}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </>
+                            )
+                          ) : (
+                            <span className="text-[11px] font-medium text-slate-400 px-1">
+                              Belum Masuk Bab ({group.scenes.length})
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {!isCollapsed && (
+                        <div className={chapters.length > 0 ? 'space-y-1 pl-2' : 'space-y-1'}>
+                          {group.scenes.length === 0 && chap ? (
+                            <button
+                              type="button"
+                              onClick={() => handleAddScene(chap.id)}
+                              className="w-full text-left px-2.5 py-2 rounded-lg border border-dashed border-white/10 hover:border-[#E8B86D]/50 text-[11px] text-slate-500 hover:text-slate-200 transition-colors"
+                            >
+                              + Tambah babak pertama di {chap.title}
+                            </button>
+                          ) : (
+                            group.scenes.map(({ scene, globalIndex }) => {
+                              const isSelected = scene.id === activeScene.id;
+                              const isStart = scene.id === project.startSceneId;
+                              return (
+                                <div
+                                  key={scene.id}
+                                  className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 transition-colors border ${
+                                    isSelected
+                                      ? 'bg-[#1D2432] border-white/15 text-white'
+                                      : 'border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectScene(scene.id);
+                                      setLeftTab('lines');
+                                    }}
+                                    className="flex-1 min-w-0 text-left"
+                                  >
+                                    <div className="text-xs font-medium truncate">
+                                      <span className="font-mono tabular-nums text-slate-500 mr-1.5">
+                                        {String(globalIndex + 1).padStart(2, '0')}
+                                      </span>
+                                      {scene.title}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                      {scene.lines.length} dialog
+                                      {scene.choices.length > 0
+                                        ? ` · ${scene.choices.length} cabang`
+                                        : ''}
+                                      {scene.musicUrl ? ' · Musik' : ''}
+                                      {scene.isEnding ? ' · Akhir' : ''}
+                                      {isStart ? ' · Awal' : ''}
+                                    </div>
+                                  </button>
+
+                                  {project.scenes.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteScene(scene.id)}
+                                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-slate-500 hover:text-red-400 transition-opacity"
+                                      aria-label={`Hapus ${scene.title}`}
+                                      title="Hapus babak"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -950,6 +1223,19 @@ export function ScriptStudio({
           <div className="rounded-xl overflow-hidden border border-white/10 bg-[#151A23] shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/8 bg-[#121720]">
               <div className="flex items-center gap-2 min-w-0 text-xs">
+                {(() => {
+                  const activeChap = activeScene.chapterId
+                    ? chapters.find((c) => c.id === activeScene.chapterId)
+                    : null;
+                  return activeChap ? (
+                    <>
+                      <span className="text-[#E8B86D] font-medium truncate max-w-[140px]">
+                        {activeChap.title}
+                      </span>
+                      <span className="text-slate-600">/</span>
+                    </>
+                  ) : null;
+                })()}
                 <span className="font-semibold text-white truncate">{activeScene.title}</span>
                 <span className="text-slate-600">·</span>
                 <span className="text-slate-400 font-mono tabular-nums whitespace-nowrap">
@@ -1798,6 +2084,36 @@ export function ScriptStudio({
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs text-slate-400">Kategori Bab</label>
+                    <button
+                      type="button"
+                      onClick={() => handleAddChapter(true)}
+                      className="text-[11px] font-medium text-[#E8B86D] hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      + Buat Bab Baru
+                    </button>
+                  </div>
+                  <select
+                    value={activeScene.chapterId ?? ''}
+                    onChange={(e) =>
+                      updateActiveScene((scene) => ({
+                        ...scene,
+                        chapterId: e.target.value || undefined,
+                      }))
+                    }
+                    className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
+                  >
+                    <option value="">(Tanpa Kategori Bab)</option>
+                    {chapters.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs text-slate-400">Latar Tempat</label>
                     {project.backgrounds.length === 0 && (
                       <button
@@ -2052,13 +2368,31 @@ export function ScriptStudio({
                       className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#DC4C3E]"
                     >
                       <option value="">Tamat / Berhenti di sini</option>
-                      {project.scenes
-                        .filter((s) => s.id !== activeScene.id)
-                        .map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.title}
-                          </option>
-                        ))}
+                      {chapters.length > 0
+                        ? groupScenesByChapter(
+                            project.scenes.filter((s) => s.id !== activeScene.id),
+                            chapters,
+                          )
+                            .filter((g) => g.scenes.length > 0)
+                            .map((group) => (
+                              <optgroup
+                                key={group.chapter?.id ?? 'unassigned'}
+                                label={group.chapter ? group.chapter.title : 'Belum Masuk Bab'}
+                              >
+                                {group.scenes.map(({ scene }) => (
+                                  <option key={scene.id} value={scene.id}>
+                                    {scene.title}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))
+                        : project.scenes
+                            .filter((s) => s.id !== activeScene.id)
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title}
+                              </option>
+                            ))}
                     </select>
                   </div>
                 </div>
@@ -2123,11 +2457,26 @@ export function ScriptStudio({
                         }
                         className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-[#DC4C3E]"
                       >
-                        {project.scenes.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            Menuju: {s.title}
-                          </option>
-                        ))}
+                        {chapters.length > 0
+                          ? groupScenesByChapter(project.scenes, chapters)
+                              .filter((g) => g.scenes.length > 0)
+                              .map((group) => (
+                                <optgroup
+                                  key={group.chapter?.id ?? 'unassigned'}
+                                  label={group.chapter ? group.chapter.title : 'Belum Masuk Bab'}
+                                >
+                                  {group.scenes.map(({ scene }) => (
+                                    <option key={scene.id} value={scene.id}>
+                                      Menuju: {scene.title}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))
+                          : project.scenes.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                Menuju: {s.title}
+                              </option>
+                            ))}
                       </select>
                     </div>
                   ))}

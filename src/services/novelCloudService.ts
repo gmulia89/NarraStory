@@ -27,6 +27,7 @@ import {
   type SceneTransition,
   type StageEffect,
   type VNBackground,
+  type VNChapter,
   type VNCharacter,
   type VNProject,
   type VNScene,
@@ -62,6 +63,7 @@ export interface PublishedNovelSummary {
   status: PublishVisibility;
   sceneCount: number;
   characterCount: number;
+  chapters?: VNChapter[];
   characters: VNCharacter[];
   backgrounds: VNBackground[];
   likesCount: number;
@@ -77,6 +79,7 @@ export interface PublishedSceneItem {
   id: string;
   order: number;
   title: string;
+  chapterId?: string;
   backgroundId: string;
   lineCount: number;
   isEnding: boolean;
@@ -338,10 +341,21 @@ export async function publishNovelProject(
 
   let replacedLocalImages = 0;
 
-  const limitedScenes = project.scenes.slice(0, 50);
+  const limitedScenes = project.scenes.slice(0, 100);
   if (limitedScenes.length === 0) {
     throw new Error('Novel harus memiliki minimal 1 babak sebelum dipublikasikan.');
   }
+
+  const chapterIdMap = new Map<string, string>();
+  const sanitizedChapters: VNChapter[] = (project.chapters ?? []).slice(0, 30).map((ch, idx) => {
+    const cleanId = sanitizeId(ch.id, `bab-${idx + 1}`);
+    chapterIdMap.set(ch.id, cleanId);
+    return {
+      id: cleanId,
+      title: clampString(ch.title, 120, `Bab ${idx + 1}`),
+      description: clampString(ch.description, 240),
+    };
+  });
 
   const sceneIdMap = new Map<string, string>();
   limitedScenes.forEach((sc, idx) => {
@@ -473,6 +487,7 @@ export async function publishNovelProject(
         status: options.status,
         sceneCount: limitedScenes.length,
         characterCount: countCoverCharacters(sanitizedChars),
+        chapters: sanitizedChapters,
         characters: sanitizedChars,
         backgrounds: sanitizedBgs,
         visitCount: typeof existingData.visitCount === 'number' ? existingData.visitCount : 0,
@@ -499,10 +514,12 @@ export async function publishNovelProject(
         const sId = sceneIdMap.get(sc.id)!;
         const sceneRef = doc(db, 'novels', novelId, 'scenes', sId);
         const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
+        const mappedChapterId = sc.chapterId ? chapterIdMap.get(sc.chapterId) ?? '' : '';
         const resolvedBgId = sc.backgroundId || coverBg?.id || '';
         const payload = {
           order: idx,
           title: clampString(sc.title, 120, `Babak ${idx + 1}`),
+          chapterId: mappedChapterId,
           backgroundId: resolvedBgId ? sanitizeId(resolvedBgId, 'bg') : '',
           backgroundFilter: VALID_FILTERS.includes(sc.backgroundFilter)
             ? sc.backgroundFilter
@@ -548,6 +565,7 @@ export async function publishNovelProject(
         status: options.status,
         sceneCount: limitedScenes.length,
         characterCount: countCoverCharacters(sanitizedChars),
+        chapters: sanitizedChapters,
         characters: sanitizedChars,
         backgrounds: sanitizedBgs,
         likesCount: 0,
@@ -563,6 +581,7 @@ export async function publishNovelProject(
         const sId = sceneIdMap.get(sc.id)!;
         const sceneRef = doc(db, 'novels', novelId, 'scenes', sId);
         const mappedNext = sc.nextSceneId ? sceneIdMap.get(sc.nextSceneId) ?? '' : '';
+        const mappedChapterId = sc.chapterId ? chapterIdMap.get(sc.chapterId) ?? '' : '';
         const resolvedBgId = sc.backgroundId || coverBg?.id || '';
         batch.set(sceneRef, {
           id: sId,
@@ -570,6 +589,7 @@ export async function publishNovelProject(
           ownerId: user.uid,
           order: idx,
           title: clampString(sc.title, 120, `Babak ${idx + 1}`),
+          chapterId: mappedChapterId,
           backgroundId: resolvedBgId ? sanitizeId(resolvedBgId, 'bg') : '',
           backgroundFilter: VALID_FILTERS.includes(sc.backgroundFilter)
             ? sc.backgroundFilter
@@ -652,13 +672,14 @@ export async function fetchPublishedNovelScenesIndex(
 ): Promise<PublishedSceneItem[]> {
   const scenesPath = `novels/${novelId}/scenes`;
   try {
-    const scenesSnap = await getDocs(query(collection(db, scenesPath), limit(50)));
+    const scenesSnap = await getDocs(query(collection(db, scenesPath), limit(100)));
     const items = scenesSnap.docs.map((d, idx) => {
       const data = d.data() as Partial<VNScene> & { order?: number };
       return {
         id: data.id || d.id,
         order: typeof data.order === 'number' ? data.order : idx,
         title: data.title || `Babak ${idx + 1}`,
+        chapterId: data.chapterId || undefined,
         backgroundId: data.backgroundId || '',
         lineCount: Array.isArray(data.lines) ? data.lines.length : 0,
         isEnding: Boolean(data.isEnding),
@@ -683,7 +704,7 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
     const summary = novelSnap.data() as PublishedNovelSummary;
 
     const scenesPath = `novels/${novelId}/scenes`;
-    const scenesSnap = await getDocs(query(collection(db, scenesPath), limit(50)));
+    const scenesSnap = await getDocs(query(collection(db, scenesPath), limit(100)));
 
     const rawScenes = scenesSnap.docs.map((d) => d.data() as VNScene & { order?: number });
     rawScenes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -691,6 +712,7 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
     const scenes: VNScene[] = rawScenes.map((s) => ({
       id: s.id,
       title: s.title,
+      chapterId: s.chapterId || undefined,
       backgroundId: s.backgroundId,
       backgroundFilter: s.backgroundFilter,
       transition: s.transition,
@@ -711,6 +733,7 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
       coverVideoUrl: sanitizeYouTubeCoverUrl(summary.coverVideoUrl) || undefined,
       wattpadUrl: sanitizeWattpadUrl(summary.wattpadUrl) || undefined,
       startSceneId: summary.startSceneId,
+      chapters: Array.isArray(summary.chapters) ? summary.chapters : [],
       characters: summary.characters ?? [],
       backgrounds: summary.backgrounds ?? [],
       scenes,
