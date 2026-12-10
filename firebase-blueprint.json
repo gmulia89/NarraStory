@@ -61,6 +61,15 @@
           "type": "integer",
           "description": "Creator-configured default SFX volume percentage (0-100) for the novel."
         },
+        "defaultVoiceVolume": {
+          "type": "integer",
+          "description": "Creator-configured default Voice Over volume percentage (0-100) for the novel."
+        },
+        "defaultVoiceAdvanceMode": {
+          "type": "string",
+          "enum": ["lock", "cut"],
+          "description": "Creator-configured default dialogue advance behavior while Voice Over is playing (lock vs cut)."
+        },
         "status": {
           "type": "string",
           "enum": ["published", "unlisted"]

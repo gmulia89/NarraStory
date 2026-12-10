@@ -8,16 +8,46 @@ class VNSoundEngine {
   private activeSfxMaster: GainNode | null = null;
   private activeCustomAudio: HTMLAudioElement | null = null;
   private customAudioSession = 0;
+  private activeVoiceAudio: HTMLAudioElement | null = null;
+  private voiceAudioSession = 0;
+  private voiceActive = false;
+  private voiceActiveListeners = new Set<(active: boolean) => void>();
+  private activeVoiceStateCallback: ((playing: boolean) => void) | null = null;
 
   public setEnabled(val: boolean) {
     this.enabled = val;
     if (!val) {
       this.stopDialogueSfx();
+      this.stopVoiceOver();
     }
   }
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public isVoiceActive(): boolean {
+    return this.voiceActive;
+  }
+
+  public subscribeVoiceActive(listener: (active: boolean) => void): () => void {
+    this.voiceActiveListeners.add(listener);
+    listener(this.voiceActive);
+    return () => {
+      this.voiceActiveListeners.delete(listener);
+    };
+  }
+
+  private setVoiceActive(active: boolean) {
+    if (this.voiceActive === active) return;
+    this.voiceActive = active;
+    this.voiceActiveListeners.forEach((listener) => {
+      try {
+        listener(active);
+      } catch {
+        // Ignore listener errors
+      }
+    });
   }
 
   private getContext(force = false): AudioContext | null {
@@ -87,6 +117,184 @@ class VNSoundEngine {
         // Ignore cleanup errors
       }
     }
+  }
+
+  public stopVoiceOver() {
+    this.voiceAudioSession += 1;
+    const prev = this.activeVoiceAudio;
+    this.activeVoiceAudio = null;
+    const cb = this.activeVoiceStateCallback;
+    this.activeVoiceStateCallback = null;
+    if (prev) {
+      try {
+        prev.pause();
+        prev.removeAttribute('src');
+        prev.load();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    this.setVoiceActive(false);
+    if (cb) {
+      try {
+        cb(false);
+      } catch {
+        // Ignore callback error
+      }
+    }
+  }
+
+  public setActiveVoiceVolume(volumePercent: number) {
+    if (this.activeVoiceAudio) {
+      const safeVolume = Math.max(0, Math.min(1, Number(volumePercent) / 100));
+      this.activeVoiceAudio.volume = safeVolume;
+    }
+  }
+
+  /**
+   * Plays a per-dialogue Voice Over audio file on an independent voice channel,
+   * reporting audio duration (for auto-sync typewriter pacing) and active speaking state (for lock mode & BGM auto-ducking).
+   */
+  public playVoiceOver(
+    rawUrl: string | undefined | null,
+    options?: {
+      forcePlay?: boolean;
+      volumePercent?: number;
+      onDuration?: (durationSec: number) => void;
+      onStateChange?: (playing: boolean) => void;
+    },
+  ): Promise<{ ok: boolean; durationSec?: number; error?: string }> {
+    const trimmed = (rawUrl ?? '').trim();
+    const forcePlay = Boolean(options?.forcePlay);
+    const volumePercent = options?.volumePercent ?? 90;
+
+    if (!trimmed || typeof window === 'undefined') {
+      this.stopVoiceOver();
+      options?.onStateChange?.(false);
+      return Promise.resolve({ ok: false, error: 'Tautan audio Voice Over kosong.' });
+    }
+    if (!this.enabled && !forcePlay) {
+      this.stopVoiceOver();
+      options?.onStateChange?.(false);
+      return Promise.resolve({ ok: false });
+    }
+
+    const safeVolume = Math.max(0, Math.min(1, Number(volumePercent) / 100));
+    if (safeVolume <= 0 && !forcePlay) {
+      this.stopVoiceOver();
+      options?.onStateChange?.(false);
+      return Promise.resolve({ ok: true });
+    }
+
+    const candidates = getAudioPlaybackCandidates(trimmed);
+    if (candidates.length === 0) {
+      this.stopVoiceOver();
+      options?.onStateChange?.(false);
+      return Promise.resolve({
+        ok: false,
+        error:
+          'Tautan Voice Over tidak valid. Unggah MP3 ke folder Voice Google Drive atau gunakan URL https://.',
+      });
+    }
+
+    this.stopVoiceOver();
+    const sessionId = ++this.voiceAudioSession;
+    this.activeVoiceStateCallback = options?.onStateChange ?? null;
+
+    return new Promise((resolve) => {
+      const audio = new Audio();
+      audio.loop = false;
+      audio.volume = safeVolume;
+      audio.preload = 'auto';
+      this.activeVoiceAudio = audio;
+
+      let candidateIdx = 0;
+      let settled = false;
+      let reportedDuration = false;
+
+      const emitDurationIfReady = () => {
+        if (this.voiceAudioSession !== sessionId) return;
+        const dur = audio.duration;
+        if (!reportedDuration && Number.isFinite(dur) && dur > 0) {
+          reportedDuration = true;
+          options?.onDuration?.(dur);
+        }
+      };
+
+      const finish = (result: { ok: boolean; durationSec?: number; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+
+      const tryCandidate = (idx: number) => {
+        if (this.voiceAudioSession !== sessionId) {
+          finish({ ok: false });
+          return;
+        }
+        candidateIdx = idx;
+        reportedDuration = false;
+        audio.src = candidates[idx];
+        audio.load();
+        void audio.play().catch((err: unknown) => {
+          if (this.voiceAudioSession !== sessionId) {
+            finish({ ok: false });
+            return;
+          }
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            this.activeVoiceAudio = null;
+            this.activeVoiceStateCallback = null;
+            this.setVoiceActive(false);
+            options?.onStateChange?.(false);
+            finish({
+              ok: false,
+              error: 'Browser memblokir pemutaran otomatis. Klik tombol Tes sekali lagi.',
+            });
+          }
+        });
+      };
+
+      audio.addEventListener('loadedmetadata', emitDurationIfReady);
+      audio.addEventListener('durationchange', emitDurationIfReady);
+
+      audio.addEventListener('playing', () => {
+        if (this.voiceAudioSession !== sessionId) return;
+        emitDurationIfReady();
+        this.setVoiceActive(true);
+        options?.onStateChange?.(true);
+        const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : undefined;
+        finish({ ok: true, durationSec: dur });
+      });
+
+      audio.addEventListener('ended', () => {
+        if (this.voiceAudioSession === sessionId) {
+          this.activeVoiceAudio = null;
+          this.activeVoiceStateCallback = null;
+          this.setVoiceActive(false);
+          options?.onStateChange?.(false);
+        }
+      });
+
+      audio.addEventListener('error', () => {
+        if (this.voiceAudioSession !== sessionId) {
+          finish({ ok: false });
+          return;
+        }
+        if (candidateIdx + 1 < candidates.length) {
+          tryCandidate(candidateIdx + 1);
+        } else {
+          this.activeVoiceAudio = null;
+          this.activeVoiceStateCallback = null;
+          this.setVoiceActive(false);
+          options?.onStateChange?.(false);
+          void diagnoseAudioFailure(trimmed).then((msg) => {
+            finish({ ok: false, error: msg });
+          });
+        }
+      });
+
+      tryCandidate(0);
+    });
   }
 
   public stopDialogueSfx() {

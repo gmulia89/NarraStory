@@ -110,8 +110,17 @@ export const DIALOGUE_SFX_OPTIONS: { value: DialogueSfx; label: string }[] = [
   { value: 'sparkle_chime', label: 'Kilau Romantis' },
 ];
 
+export type VoiceAdvanceMode = 'lock' | 'cut';
+
 export const DEFAULT_BGM_VOLUME = 45;
 export const DEFAULT_SFX_VOLUME = 75;
+export const DEFAULT_VOICE_VOLUME = 90;
+export const DEFAULT_VOICE_ADVANCE_MODE: VoiceAdvanceMode = 'cut';
+export const BGM_VOICE_DUCK_FACTOR = 0.45;
+
+export function isVoiceAdvanceMode(value: unknown): value is VoiceAdvanceMode {
+  return value === 'lock' || value === 'cut';
+}
 
 export function clampVolumePercent(value: unknown, fallback: number): number {
   const num = typeof value === 'number' ? value : Number(value);
@@ -143,6 +152,35 @@ export function resolveLineSfxVolume(
     return clampVolumePercent(project.defaultSfxVolume, DEFAULT_SFX_VOLUME);
   }
   return DEFAULT_SFX_VOLUME;
+}
+
+export function resolveLineVoiceVolume(
+  project: { defaultVoiceVolume?: number } | null | undefined,
+  line: { voiceVolume?: number } | null | undefined,
+): number {
+  if (typeof line?.voiceVolume === 'number' && Number.isFinite(line.voiceVolume)) {
+    return clampVolumePercent(line.voiceVolume, DEFAULT_VOICE_VOLUME);
+  }
+  if (
+    typeof project?.defaultVoiceVolume === 'number' &&
+    Number.isFinite(project.defaultVoiceVolume)
+  ) {
+    return clampVolumePercent(project.defaultVoiceVolume, DEFAULT_VOICE_VOLUME);
+  }
+  return DEFAULT_VOICE_VOLUME;
+}
+
+export function resolveLineVoiceAdvanceMode(
+  project: { defaultVoiceAdvanceMode?: VoiceAdvanceMode } | null | undefined,
+  line: { voiceAdvanceMode?: VoiceAdvanceMode } | null | undefined,
+): VoiceAdvanceMode {
+  if (isVoiceAdvanceMode(line?.voiceAdvanceMode)) {
+    return line.voiceAdvanceMode;
+  }
+  if (isVoiceAdvanceMode(project?.defaultVoiceAdvanceMode)) {
+    return project.defaultVoiceAdvanceMode;
+  }
+  return DEFAULT_VOICE_ADVANCE_MODE;
 }
 
 export interface VNCharacter {
@@ -265,6 +303,9 @@ export interface VNDialogueLine {
   soundEffect?: DialogueSfx;
   customSfxUrl?: string; // Optional custom audio SFX URL (GitHub raw, /sfx/, Google Drive, or https://)
   sfxVolume?: number; // Optional per-dialogue SFX volume override (0-100), defaults to project.defaultSfxVolume
+  voiceUrl?: string; // Optional per-dialogue Voice Over MP3/audio URL (Google Drive Voice folder or https://)
+  voiceVolume?: number; // Optional per-dialogue Voice Over volume override (0-100), defaults to project.defaultVoiceVolume
+  voiceAdvanceMode?: VoiceAdvanceMode; // Optional per-dialogue behavior ('lock' = wait for voice, 'cut' = cut voice on advance)
 }
 
 export interface VNChapter {
@@ -299,6 +340,8 @@ export interface VNProject {
   wattpadUrl?: string;
   defaultBgmVolume?: number; // Creator default BGM volume (0-100), defaults to 45
   defaultSfxVolume?: number; // Creator default SFX volume (0-100), defaults to 75
+  defaultVoiceVolume?: number; // Creator default Voice Over volume (0-100), defaults to 90
+  defaultVoiceAdvanceMode?: VoiceAdvanceMode; // Creator default Voice Over behavior ('lock' | 'cut'), defaults to 'cut'
   startSceneId: string;
   chapters?: VNChapter[];
   characters: VNCharacter[];

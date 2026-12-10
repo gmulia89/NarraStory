@@ -73,7 +73,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'authorName', 'title', 'subtitle', 'coverImageUrl',
           'coverVideoUrl', 'wattpadUrl', 'coverBackgroundId', 'startSceneId',
-          'defaultBgmVolume', 'defaultSfxVolume', 'status', 'sceneCount',
+          'defaultBgmVolume', 'defaultSfxVolume', 'defaultVoiceVolume', 'defaultVoiceAdvanceMode',
+          'status', 'sceneCount',
           'characterCount', 'chapters', 'characters', 'backgrounds', 'likesCount',
           'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey',
           'createdAt', 'updatedAt'
@@ -92,6 +93,8 @@ service cloud.firestore {
         && isValidId(data.startSceneId)
         && (!('defaultBgmVolume' in data) || (data.defaultBgmVolume is int && data.defaultBgmVolume >= 0 && data.defaultBgmVolume <= 100))
         && (!('defaultSfxVolume' in data) || (data.defaultSfxVolume is int && data.defaultSfxVolume >= 0 && data.defaultSfxVolume <= 100))
+        && (!('defaultVoiceVolume' in data) || (data.defaultVoiceVolume is int && data.defaultVoiceVolume >= 0 && data.defaultVoiceVolume <= 100))
+        && (!('defaultVoiceAdvanceMode' in data) || (data.defaultVoiceAdvanceMode in ['lock', 'cut']))
         && data.status in ['published', 'unlisted']
         && data.sceneCount is int && data.sceneCount >= 1 && data.sceneCount <= 100
         && data.characterCount is int && data.characterCount >= 0 && data.characterCount <= 20
@@ -211,7 +214,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'authorName', 'title', 'subtitle', 'coverImageUrl', 'coverVideoUrl',
               'wattpadUrl', 'coverBackgroundId', 'startSceneId', 'defaultBgmVolume',
-              'defaultSfxVolume', 'status', 'sceneCount',
+              'defaultSfxVolume', 'defaultVoiceVolume', 'defaultVoiceAdvanceMode',
+              'status', 'sceneCount',
               'characterCount', 'chapters', 'characters', 'backgrounds', 'updatedAt',
               'visitCount', 'readCount', 'lastVisitKey', 'lastReadKey'
             ])

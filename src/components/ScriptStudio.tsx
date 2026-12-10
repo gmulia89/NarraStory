@@ -22,6 +22,8 @@ import {
   Image,
   ImagePlus,
   Loader2,
+  Lock,
+  Mic,
   Music,
   Pause,
   Pencil,
@@ -39,9 +41,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BGM_VOICE_DUCK_FACTOR,
   CHARACTER_EXPRESSIONS,
   DEFAULT_BGM_VOLUME,
   DEFAULT_SFX_VOLUME,
+  DEFAULT_VOICE_ADVANCE_MODE,
+  DEFAULT_VOICE_VOLUME,
   DIALOGUE_SFX_OPTIONS,
   STAGE_EFFECTS,
   clampVolumePercent,
@@ -51,6 +56,7 @@ import {
   isCharacterCountedInCover,
   resolveCharacterImage,
   resolveLineSfxVolume,
+  resolveLineVoiceVolume,
   resolveSceneBgmVolume,
   type BackgroundFilter,
   type CharacterExpression,
@@ -63,6 +69,7 @@ import {
   type VNProject,
   type VNScene,
   type VNStageCharacter,
+  type VoiceAdvanceMode,
 } from '../types/vn';
 import { VNStage } from './VNStage';
 import { createId, exportProjectJson } from '../utils/storage';
@@ -209,16 +216,21 @@ export function ScriptStudio({
   const [customSfxNotice, setCustomSfxNotice] = useState<string | null>(null);
   const [customSfxError, setCustomSfxError] = useState<string | null>(null);
   const [customSfxTesting, setCustomSfxTesting] = useState<boolean>(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceTesting, setVoiceTesting] = useState<boolean>(false);
+  const [voicePlayingState, setVoicePlayingState] = useState<boolean>(false);
+  const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
   const [githubSfxCatalog, setGithubSfxCatalog] = useState<{ label: string; url: string }[]>([]);
   const [previewMusicPlaying, setPreviewMusicPlaying] = useState<boolean>(false);
   const [previewMusicLoading, setPreviewMusicLoading] = useState<boolean>(false);
   const [previewMusicError, setPreviewMusicError] = useState<string | null>(null);
   const [showDriveSyncModal, setShowDriveSyncModal] = useState<boolean>(false);
   const [driveUploadingTarget, setDriveUploadingTarget] = useState<
-    'custom_bg' | 'sfx' | 'media' | 'bgm' | null
+    'custom_bg' | 'sfx' | 'voice' | 'media' | 'bgm' | null
   >(null);
   const [drivePickerState, setDrivePickerState] = useState<{
-    target: 'custom_bg' | 'sfx' | 'media' | 'bgm';
+    target: 'custom_bg' | 'sfx' | 'voice' | 'media' | 'bgm';
     category: DriveAssetCategory;
     kind: DriveAssetKind;
     title: string;
@@ -233,6 +245,7 @@ export function ScriptStudio({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const customBgFileRef = useRef<HTMLInputElement>(null);
   const customSfxFileRef = useRef<HTMLInputElement>(null);
+  const voiceFileRef = useRef<HTMLInputElement>(null);
   const mediaPhotoFileRef = useRef<HTMLInputElement>(null);
   const bgmFileRef = useRef<HTMLInputElement>(null);
   const dialogueTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -266,6 +279,11 @@ export function ScriptStudio({
     setCustomSfxNotice(null);
     setCustomSfxError(null);
     setCustomSfxTesting(false);
+    vnSound.stopVoiceOver();
+    setVoiceNotice(null);
+    setVoiceError(null);
+    setVoiceTesting(false);
+    setVoiceDurationSec(null);
     const currentFeatured =
       activeScene?.lines[Math.min(selectedLineIndex, Math.max(0, (activeScene?.lines.length ?? 1) - 1))]
         ?.featuredImageUrl ?? '';
@@ -278,6 +296,12 @@ export function ScriptStudio({
       setYoutubeMediaDraft('');
     }
   }, [activeScene?.id, selectedLineIndex]);
+
+  useEffect(() => {
+    return vnSound.subscribeVoiceActive((active) => {
+      setVoicePlayingState(active);
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -315,18 +339,19 @@ export function ScriptStudio({
       previewSessionRef.current += 1;
       disposePreviewAudio();
       vnSound.stopDialogueSfx();
+      vnSound.stopVoiceOver();
     };
   }, []);
 
   const deriveAudioLabel = (rawUrl: string): string => {
     const cleaned = rawUrl.trim().split('?')[0].split('#')[0];
     const lastSeg = cleaned.split('/').filter(Boolean).pop() ?? '';
-    if (!lastSeg || lastSeg === 'uc') return 'SFX Kustom';
+    if (!lastSeg || lastSeg === 'uc') return 'Audio Drive';
     try {
       const decoded = decodeURIComponent(lastSeg).replace(/\.(mp3|wav|ogg|m4a|webm)$/i, '');
-      return decoded.slice(0, 28) || 'SFX Kustom';
+      return decoded.slice(0, 28) || 'Audio Drive';
     } catch {
-      return lastSeg.slice(0, 28) || 'SFX Kustom';
+      return lastSeg.slice(0, 28) || 'Audio Drive';
     }
   };
 
@@ -362,6 +387,36 @@ export function ScriptStudio({
     }
   };
 
+  const handleTestVoiceOver = async (rawUrl: string | undefined, volumeOverride?: number) => {
+    const target = (rawUrl ?? '').trim();
+    if (!target) return;
+    if (voicePlayingState) {
+      vnSound.stopVoiceOver();
+      return;
+    }
+    setVoiceError(null);
+    setVoiceTesting(true);
+    const effectiveVol =
+      volumeOverride ??
+      resolveLineVoiceVolume(
+        project,
+        activeScene?.lines[
+          Math.min(selectedLineIndex, Math.max(0, (activeScene?.lines.length ?? 1) - 1))
+        ],
+      );
+    const result = await vnSound.playVoiceOver(target, {
+      forcePlay: true,
+      volumePercent: effectiveVol,
+      onDuration: (dur) => {
+        setVoiceDurationSec(dur);
+      },
+    });
+    setVoiceTesting(false);
+    if (!result.ok && result.error) {
+      setVoiceError(result.error);
+    }
+  };
+
   const handleTogglePreviewMusic = () => {
     const rawUrl = activeScene?.musicUrl?.trim() ?? '';
     if (!rawUrl) return;
@@ -387,7 +442,11 @@ export function ScriptStudio({
 
     const audio = new Audio();
     audio.loop = true;
-    audio.volume = resolveSceneBgmVolume(project, activeScene) / 100;
+    const baseBgmVol = resolveSceneBgmVolume(project, activeScene);
+    const effectiveBgmVol = voicePlayingState
+      ? Math.round(baseBgmVol * BGM_VOICE_DUCK_FACTOR)
+      : baseBgmVol;
+    audio.volume = effectiveBgmVol / 100;
     audio.preload = 'auto';
     previewAudioRef.current = audio;
 
@@ -464,12 +523,16 @@ export function ScriptStudio({
 
   const activeSceneBgmVolume = resolveSceneBgmVolume(project, activeScene);
   const activeLineSfxVolume = resolveLineSfxVolume(project, activeLine);
+  const activeLineVoiceVolume = resolveLineVoiceVolume(project, activeLine);
 
   useEffect(() => {
     if (previewAudioRef.current) {
-      previewAudioRef.current.volume = activeSceneBgmVolume / 100;
+      const effectiveBgmVol = voicePlayingState
+        ? Math.round(activeSceneBgmVolume * BGM_VOICE_DUCK_FACTOR)
+        : activeSceneBgmVolume;
+      previewAudioRef.current.volume = effectiveBgmVol / 100;
     }
-  }, [activeSceneBgmVolume]);
+  }, [activeSceneBgmVolume, voicePlayingState]);
 
   const updateActiveScene = (updater: (scene: VNScene) => VNScene) => {
     if (!activeScene) return;
@@ -489,7 +552,7 @@ export function ScriptStudio({
   };
 
   const applyDriveAssetToTarget = (
-    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    target: 'custom_bg' | 'sfx' | 'voice' | 'media' | 'bgm',
     asset: DriveAssetItem,
   ) => {
     const optNote = formatOptimizationNotice(asset.optimization);
@@ -507,6 +570,14 @@ export function ScriptStudio({
         ...line,
         customSfxUrl: asset.canonicalUrl,
       }));
+    } else if (target === 'voice') {
+      setVoiceError(null);
+      setVoiceNotice(`Voice Over terpasang dari Drive: ${asset.name}`);
+      updateActiveLine((line) => ({
+        ...line,
+        voiceUrl: asset.canonicalUrl,
+      }));
+      void handleTestVoiceOver(asset.canonicalUrl);
     } else if (target === 'media') {
       setMediaInputMode('photo');
       setYoutubeMediaDraft('');
@@ -527,7 +598,7 @@ export function ScriptStudio({
   };
 
   const openDrivePickerFor = (
-    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    target: 'custom_bg' | 'sfx' | 'voice' | 'media' | 'bgm',
     category: DriveAssetCategory,
     kind: DriveAssetKind,
     title: string,
@@ -537,7 +608,7 @@ export function ScriptStudio({
   };
 
   const triggerDirectDriveUpload = (
-    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    target: 'custom_bg' | 'sfx' | 'voice' | 'media' | 'bgm',
     category: DriveAssetCategory,
     kind: DriveAssetKind,
     title: string,
@@ -552,7 +623,7 @@ export function ScriptStudio({
   };
 
   const handleDirectDriveFileChange = async (
-    target: 'custom_bg' | 'sfx' | 'media' | 'bgm',
+    target: 'custom_bg' | 'sfx' | 'voice' | 'media' | 'bgm',
     category: DriveAssetCategory,
     kind: DriveAssetKind,
     title: string,
@@ -567,6 +638,10 @@ export function ScriptStudio({
     if (target === 'sfx') {
       setCustomSfxNotice(null);
       setCustomSfxError(null);
+    }
+    if (target === 'voice') {
+      setVoiceNotice(null);
+      setVoiceError(null);
     }
     if (target === 'media') setFeaturedPhotoGdriveNotice(null);
     if (target === 'bgm') {
@@ -588,6 +663,7 @@ export function ScriptStudio({
         openDrivePickerFor(target, category, kind, title);
       }
       if (target === 'sfx') setCustomSfxError(msg);
+      else if (target === 'voice') setVoiceError(msg);
       else if (target === 'bgm') setPreviewMusicError(msg);
       else if (target === 'custom_bg') setCustomBgNotice(msg);
       else if (target === 'media') setFeaturedPhotoGdriveNotice(msg);
@@ -922,7 +998,8 @@ export function ScriptStudio({
     activeLine &&
       (activeLine.effect !== 'none' ||
         (activeLine.soundEffect && activeLine.soundEffect !== 'none') ||
-        Boolean(activeLine.customSfxUrl?.trim())),
+        Boolean(activeLine.customSfxUrl?.trim()) ||
+        Boolean(activeLine.voiceUrl?.trim())),
   );
   const activeFeaturedYoutubeId = activeLine
     ? extractYouTubeVideoId(activeLine.featuredImageUrl)
@@ -1143,6 +1220,7 @@ export function ScriptStudio({
                         {(ln.effect !== 'none' ||
                           Boolean(ln.customBackgroundUrl?.trim()) ||
                           Boolean(ln.featuredImageUrl?.trim()) ||
+                          Boolean(ln.voiceUrl?.trim()) ||
                           Boolean(ln.customSfxUrl?.trim()) ||
                           (ln.soundEffect && ln.soundEffect !== 'none')) && (
                           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1 text-[10px] text-slate-400">
@@ -1157,6 +1235,11 @@ export function ScriptStudio({
                             {ln.featuredImageUrl?.trim() && (
                               <span className="text-[#E8B86D]">
                                 {extractYouTubeVideoId(ln.featuredImageUrl) ? 'Video YT' : 'Foto'}
+                              </span>
+                            )}
+                            {ln.voiceUrl?.trim() && (
+                              <span className="text-violet-300 truncate max-w-[140px]">
+                                Voice: {deriveAudioLabel(ln.voiceUrl)}
                               </span>
                             )}
                             {ln.customSfxUrl?.trim() ? (
@@ -2467,6 +2550,310 @@ export function ScriptStudio({
                         className="w-full accent-[#DC4C3E] cursor-pointer"
                       />
                     </div>
+
+                    {/* Voice Over Dialog (Google Drive Voice Subfolder + Auto-Synced Text Speed + Lock/Cut Mode) */}
+                    <div className="pt-4 border-t border-white/8 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Mic className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          <label className="text-xs font-medium text-slate-300">
+                            Voice Over Dialog (MP3 — Folder Voice Drive)
+                          </label>
+                          <InfoTooltip
+                            align="left"
+                            text="Unggah rekaman suara karakter (MP3/WAV/OGG/M4A) ke subfolder khusus Voice di Google Drive novel ini. Laju ketikan teks akan otomatis menyesuaikan durasi MP3, dan BGM otomatis mengecil saat suara berbicara."
+                          />
+                        </div>
+                        {activeLine.voiceUrl?.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              vnSound.stopVoiceOver();
+                              setVoiceNotice(null);
+                              setVoiceError(null);
+                              setVoiceDurationSec(null);
+                              updateActiveLine((line) => ({
+                                ...line,
+                                voiceUrl: '',
+                              }));
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-red-400 transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>Hapus Voice</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <input
+                        ref={voiceFileRef}
+                        type="file"
+                        accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,audio/aac,.mp3,.wav,.ogg,.m4a"
+                        onChange={(e) =>
+                          void handleDirectDriveFileChange(
+                            'voice',
+                            'voice',
+                            'audio',
+                            'Pilih Voice Over dari Drive',
+                            e,
+                          )
+                        }
+                        className="hidden"
+                      />
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={driveUploadingTarget === 'voice'}
+                          onClick={() =>
+                            triggerDirectDriveUpload(
+                              'voice',
+                              'voice',
+                              'audio',
+                              'Pilih Voice Over dari Drive',
+                              voiceFileRef,
+                              activeLine.voiceUrl,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#DC4C3E] hover:bg-[#C93E31] disabled:opacity-60 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                        >
+                          {driveUploadingTarget === 'voice' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {driveUploadingTarget === 'voice'
+                              ? 'Mengunggah...'
+                              : 'Unggah Voice ke Drive'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={driveUploadingTarget === 'voice'}
+                          onClick={() =>
+                            openDrivePickerFor(
+                              'voice',
+                              'voice',
+                              'audio',
+                              'Pilih Voice Over dari Drive',
+                              activeLine.voiceUrl,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-60 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 text-[#E8B86D]" />
+                          <span>Pilih dari Aset Drive</span>
+                        </button>
+
+                        {activeLine.voiceUrl?.trim() && (
+                          <button
+                            type="button"
+                            disabled={voiceTesting && !voicePlayingState}
+                            onClick={() => void handleTestVoiceOver(activeLine.voiceUrl)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
+                              voicePlayingState
+                                ? 'bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30'
+                                : 'bg-white/10 hover:bg-white/16 text-white'
+                            }`}
+                            title="Tes putar atau hentikan Voice Over"
+                          >
+                            {voiceTesting && !voicePlayingState ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E8B86D]" />
+                            ) : voicePlayingState ? (
+                              <Pause className="w-3.5 h-3.5 text-amber-300" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                            )}
+                            <span>
+                              {voiceTesting && !voicePlayingState
+                                ? 'Memuat...'
+                                : voicePlayingState
+                                  ? 'Hentikan Voice'
+                                  : `Tes (${deriveAudioLabel(activeLine.voiceUrl)}${
+                                      voiceDurationSec
+                                        ? ` · ${voiceDurationSec.toFixed(1)} dtk`
+                                        : ''
+                                    })`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      {voiceError ? (
+                        <p className="text-[11px] text-red-400 leading-snug">{voiceError}</p>
+                      ) : voiceNotice ? (
+                        <p className="text-[11px] text-[#73C29B] leading-snug">{voiceNotice}</p>
+                      ) : null}
+
+                      {(() => {
+                        const seenUrls = new Set<string>();
+                        const reusableVoices: { label: string; url: string }[] = [];
+
+                        for (const sc of project.scenes) {
+                          for (const ln of sc.lines) {
+                            const u = ln.voiceUrl?.trim();
+                            if (u && !seenUrls.has(u)) {
+                              seenUrls.add(u);
+                              reusableVoices.push({ label: deriveAudioLabel(u), url: u });
+                            }
+                          }
+                        }
+
+                        if (reusableVoices.length === 0) return null;
+                        return (
+                          <div className="pt-0.5 flex flex-wrap gap-1.5">
+                            {reusableVoices.slice(0, 10).map((item) => {
+                              const isSelected = activeLine.voiceUrl?.trim() === item.url;
+                              return (
+                                <button
+                                  key={item.url}
+                                  type="button"
+                                  onClick={() => {
+                                    setVoiceError(null);
+                                    setVoiceNotice(null);
+                                    const nextUrl = isSelected ? '' : item.url;
+                                    updateActiveLine((line) => ({
+                                      ...line,
+                                      voiceUrl: nextUrl,
+                                    }));
+                                    if (nextUrl) {
+                                      void handleTestVoiceOver(nextUrl);
+                                    } else {
+                                      vnSound.stopVoiceOver();
+                                    }
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors max-w-[190px] ${
+                                    isSelected
+                                      ? 'bg-violet-500/20 border-violet-400/50 text-violet-200'
+                                      : 'bg-[#0E1117] border-white/10 text-slate-300 hover:border-white/20 hover:text-white'
+                                  }`}
+                                >
+                                  <Mic className="w-3 h-3 shrink-0 text-[#E8B86D]" />
+                                  <span className="truncate">{item.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+
+                      {/* Per-Dialogue Voice Advance Mode & Voice Volume Controls */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <div className="flex items-center gap-1 mb-1.5">
+                            <Lock className="w-3 h-3 text-[#E8B86D]" />
+                            <label
+                              htmlFor="line-voice-advance-mode"
+                              className="text-xs text-slate-300"
+                            >
+                              Saat Pembaca Menekan Spasi / Lanjut
+                            </label>
+                            <InfoTooltip
+                              align="left"
+                              text="Mode Tahan: pembaca tidak bisa mempercepat atau lanjut sampai voice selesai. Mode Potong: pembaca boleh mempercepat/lanjut dan suara voice langsung dipotong agar tidak tumpang tindih."
+                            />
+                          </div>
+                          <select
+                            id="line-voice-advance-mode"
+                            value={activeLine.voiceAdvanceMode ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value as '' | VoiceAdvanceMode;
+                              updateActiveLine((line) => {
+                                const next = { ...line };
+                                if (val === 'lock' || val === 'cut') {
+                                  next.voiceAdvanceMode = val;
+                                } else {
+                                  delete next.voiceAdvanceMode;
+                                }
+                                return next;
+                              });
+                            }}
+                            className="w-full rounded-lg bg-[#0E1117] border border-white/12 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#DC4C3E]"
+                          >
+                            <option value="">
+                              Ikuti Default Novel (
+                              {(project.defaultVoiceAdvanceMode ?? DEFAULT_VOICE_ADVANCE_MODE) ===
+                              'lock'
+                                ? 'Tahan Sampai Selesai'
+                                : 'Potong Suara Saat Dilewati'}
+                              )
+                            </option>
+                            <option value="lock">
+                              Tahan Dialog (Tunggu Voice Selesai)
+                            </option>
+                            <option value="cut">
+                              Potong Suara (Bisa Lewati &amp; Hentikan Voice)
+                            </option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="inline-flex items-center gap-1">
+                              <Volume2 className="w-3.5 h-3.5 text-[#E8B86D]" />
+                              <label
+                                htmlFor="line-voice-volume"
+                                className="text-xs text-slate-300"
+                              >
+                                Volume Voice Dialog Ini
+                              </label>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`text-[11px] ${
+                                  typeof activeLine.voiceVolume === 'number'
+                                    ? 'text-[#E8B86D]'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {typeof activeLine.voiceVolume === 'number'
+                                  ? 'Kustom'
+                                  : 'Default'}
+                              </span>
+                              <span className="text-xs font-mono tabular-nums text-white w-9 text-right">
+                                {activeLineVoiceVolume}%
+                              </span>
+                              {typeof activeLine.voiceVolume === 'number' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateActiveLine((line) => {
+                                      const next = { ...line };
+                                      delete next.voiceVolume;
+                                      return next;
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition-colors"
+                                  title="Kembalikan ke volume Voice default novel"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Reset</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <input
+                            id="line-voice-volume"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={activeLineVoiceVolume}
+                            onChange={(e) => {
+                              const nextVol = clampVolumePercent(
+                                e.target.value,
+                                DEFAULT_VOICE_VOLUME,
+                              );
+                              updateActiveLine((line) => ({ ...line, voiceVolume: nextVol }));
+                              vnSound.setActiveVoiceVolume(nextVol);
+                            }}
+                            className="w-full accent-[#DC4C3E] cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -3582,7 +3969,7 @@ export function ScriptStudio({
                 );
               })()}
 
-              {/* Creator-Only Novel Audio Volume Defaults (BGM & SFX) */}
+              {/* Creator-Only Novel Audio Volume Defaults (BGM, SFX & Voice Over) */}
               {(() => {
                 const bgmDefault = clampVolumePercent(
                   project.defaultBgmVolume,
@@ -3592,8 +3979,20 @@ export function ScriptStudio({
                   project.defaultSfxVolume,
                   DEFAULT_SFX_VOLUME,
                 );
+                const voiceDefault = clampVolumePercent(
+                  project.defaultVoiceVolume,
+                  DEFAULT_VOICE_VOLUME,
+                );
+                const voiceModeDefault: VoiceAdvanceMode =
+                  project.defaultVoiceAdvanceMode === 'lock' ||
+                  project.defaultVoiceAdvanceMode === 'cut'
+                    ? project.defaultVoiceAdvanceMode
+                    : DEFAULT_VOICE_ADVANCE_MODE;
                 const isModified =
-                  bgmDefault !== DEFAULT_BGM_VOLUME || sfxDefault !== DEFAULT_SFX_VOLUME;
+                  bgmDefault !== DEFAULT_BGM_VOLUME ||
+                  sfxDefault !== DEFAULT_SFX_VOLUME ||
+                  voiceDefault !== DEFAULT_VOICE_VOLUME ||
+                  voiceModeDefault !== DEFAULT_VOICE_ADVANCE_MODE;
 
                 return (
                   <div className="rounded-lg bg-[#0E1117] border border-white/10 p-3.5 space-y-3">
@@ -3605,7 +4004,7 @@ export function ScriptStudio({
                         </span>
                         <InfoTooltip
                           align="left"
-                          text="Menentukan volume standar BGM & SFX bagi seluruh pembaca (pembaca hanya bisa bisukan/jeda, tanpa slider volume). Dapat dioverride khusus di tiap babak atau dialog."
+                          text="Menentukan volume standar BGM, SFX, dan Voice Over bagi seluruh pembaca (pembaca hanya bisa bisukan/jeda, tanpa slider volume). Saat Voice Over aktif berbicara, volume BGM otomatis dikecilkan ke 45% agar suara karakter jernih."
                         />
                       </div>
                       {isModified && (
@@ -3616,6 +4015,8 @@ export function ScriptStudio({
                               ...prev,
                               defaultBgmVolume: DEFAULT_BGM_VOLUME,
                               defaultSfxVolume: DEFAULT_SFX_VOLUME,
+                              defaultVoiceVolume: DEFAULT_VOICE_VOLUME,
+                              defaultVoiceAdvanceMode: DEFAULT_VOICE_ADVANCE_MODE,
                             }))
                           }
                           className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition-colors"
@@ -3626,11 +4027,11 @@ export function ScriptStudio({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px]">
                           <label htmlFor="novel-default-bgm" className="text-slate-300">
-                            Volume BGM Default
+                            BGM Default
                           </label>
                           <span className="font-mono tabular-nums text-white">{bgmDefault}%</span>
                         </div>
@@ -3655,7 +4056,7 @@ export function ScriptStudio({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px]">
                           <label htmlFor="novel-default-sfx" className="text-slate-300">
-                            Volume SFX Default
+                            SFX Default
                           </label>
                           <span className="font-mono tabular-nums text-white">{sfxDefault}%</span>
                         </div>
@@ -3676,6 +4077,68 @@ export function ScriptStudio({
                           className="w-full accent-[#DC4C3E] cursor-pointer"
                         />
                       </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <label htmlFor="novel-default-voice" className="text-slate-300">
+                            Voice Default
+                          </label>
+                          <span className="font-mono tabular-nums text-white">{voiceDefault}%</span>
+                        </div>
+                        <input
+                          id="novel-default-voice"
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={voiceDefault}
+                          onChange={(e) => {
+                            const nextVol = clampVolumePercent(
+                              e.target.value,
+                              DEFAULT_VOICE_VOLUME,
+                            );
+                            onUpdateProject((prev) => ({
+                              ...prev,
+                              defaultVoiceVolume: nextVol,
+                            }));
+                          }}
+                          className="w-full accent-[#DC4C3E] cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-white/8 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="novel-default-voice-mode"
+                          className="text-[11px] text-slate-300"
+                        >
+                          Perilaku Lanjut Voice Over Default
+                        </label>
+                        <span className="text-[10px] text-slate-500">
+                          Bisa diatur khusus per dialog
+                        </span>
+                      </div>
+                      <select
+                        id="novel-default-voice-mode"
+                        value={voiceModeDefault}
+                        onChange={(e) => {
+                          const mode: VoiceAdvanceMode =
+                            e.target.value === 'lock' ? 'lock' : 'cut';
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            defaultVoiceAdvanceMode: mode,
+                          }));
+                        }}
+                        className="w-full rounded-lg bg-[#151A23] border border-white/12 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#DC4C3E]"
+                      >
+                        <option value="cut">
+                          Mode Potong — Pembaca bisa lewati (Spasi/Lanjut) &amp; suara langsung berhenti
+                        </option>
+                        <option value="lock">
+                          Mode Tahan — Pembaca tidak bisa lanjut sampai Voice Over selesai
+                        </option>
+                      </select>
                     </div>
                   </div>
                 );
@@ -3691,7 +4154,7 @@ export function ScriptStudio({
                     </span>
                     <InfoTooltip
                       align="left"
-                      text="Semua gambar, SFX, dan BGM yang diunggah tersimpan otomatis di 5 subfolder khusus novel ini dengan izin publik. Gunakan Sync untuk menyalin tautan GitHub atau Drive lama ke folder baru."
+                      text="Semua gambar, SFX, BGM, dan Voice Over yang diunggah tersimpan otomatis di 6 subfolder khusus novel ini dengan izin publik. Gunakan Sync untuk menyalin tautan GitHub atau Drive lama ke folder baru."
                     />
                   </div>
                   <span
@@ -3705,7 +4168,7 @@ export function ScriptStudio({
 
                 <p className="text-[11px] text-slate-400 font-mono truncate">
                   {DRIVE_ROOT_FOLDER_NAME} / {sanitizeFolderName(project.title, 'Novel Tanpa Judul')}{' '}
-                  (Karakter · Latar · Media · SFX · BGM)
+                  (Karakter · Latar · Media · SFX · BGM · Voice)
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">

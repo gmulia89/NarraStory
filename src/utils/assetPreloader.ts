@@ -72,6 +72,10 @@ export function collectSceneAssets(project: VNProject, scene: VNScene): SceneAss
       const { url } = resolveCharacterImage(charObj, sc.expression);
       addImage(url);
     }
+    const rawVoice = line.voiceUrl?.trim() ?? '';
+    if (rawVoice && getAudioPlaybackCandidates(rawVoice).length > 0) {
+      audioSet.add(rawVoice);
+    }
   }
 
   // 3. Scene BGM audio track
@@ -286,9 +290,9 @@ export async function preloadSceneAssets(
 
   emitProgress(
     pendingImages.length > 0 && pendingAudios.length > 0
-      ? 'Menyiapkan gambar & musik latar...'
+      ? 'Menyiapkan gambar & audio babak...'
       : pendingAudios.length > 0
-        ? 'Menyiapkan musik latar (BGM)...'
+        ? 'Menyiapkan audio & suara babak...'
         : 'Menyiapkan gambar latar & karakter...',
   );
 
@@ -299,7 +303,7 @@ export async function preloadSceneAssets(
         emitProgress(
           loaded < total
             ? pendingAudios.length > 0
-              ? 'Menyiapkan gambar & musik latar...'
+              ? 'Menyiapkan gambar & audio babak...'
               : 'Menyiapkan gambar babak...'
             : 'Hampir siap...',
         );
@@ -308,7 +312,7 @@ export async function preloadSceneAssets(
     ...pendingAudios.map((audioUrl) =>
       preloadAudioUrl(audioUrl, timeoutMs).finally(() => {
         loaded += 1;
-        emitProgress(loaded < total ? 'Menyiapkan musik latar (BGM)...' : 'Hampir siap...');
+        emitProgress(loaded < total ? 'Menyiapkan audio & suara babak...' : 'Hampir siap...');
       }),
     ),
   ];

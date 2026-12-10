@@ -17,7 +17,7 @@ import {
   type ImageOptimizationResult,
 } from '../utils/imageOptimizer';
 
-export type DriveAssetCategory = 'karakter' | 'latar' | 'media' | 'sfx' | 'bgm';
+export type DriveAssetCategory = 'karakter' | 'latar' | 'media' | 'sfx' | 'bgm' | 'voice';
 export type DriveAssetKind = 'image' | 'audio';
 
 export const DRIVE_ROOT_FOLDER_NAME = 'Narra Story Assets';
@@ -67,6 +67,13 @@ export const DRIVE_CATEGORY_META: Record<
     accept: 'audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,audio/aac,.mp3,.wav,.ogg,.m4a',
     maxBytes: 30 * 1024 * 1024,
   },
+  voice: {
+    folderName: 'Voice',
+    label: 'Voice Over',
+    kind: 'audio',
+    accept: 'audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,audio/aac,.mp3,.wav,.ogg,.m4a',
+    maxBytes: 20 * 1024 * 1024,
+  },
 };
 
 export const ALL_DRIVE_CATEGORIES: DriveAssetCategory[] = [
@@ -75,10 +82,11 @@ export const ALL_DRIVE_CATEGORIES: DriveAssetCategory[] = [
   'media',
   'sfx',
   'bgm',
+  'voice',
 ];
 
 export const IMAGE_DRIVE_CATEGORIES: DriveAssetCategory[] = ['karakter', 'latar', 'media'];
-export const AUDIO_DRIVE_CATEGORIES: DriveAssetCategory[] = ['sfx', 'bgm'];
+export const AUDIO_DRIVE_CATEGORIES: DriveAssetCategory[] = ['voice', 'sfx', 'bgm'];
 
 export interface DriveAssetOptimizationStats {
   originalBytes: number;
@@ -765,6 +773,12 @@ export function scanExternalAssetsForSync(
         `SFX Kustom · ${lineLabel}`,
         `sfx-${sIdx + 1}-${lIdx + 1}`,
       );
+      register(
+        line.voiceUrl,
+        'voice',
+        `Voice Over · ${lineLabel}`,
+        `voice-${sIdx + 1}-${lIdx + 1}`,
+      );
     });
   });
 
@@ -877,6 +891,7 @@ export function applySyncedUrlReplacements(
             ? replaceIfMatched(line.featuredImageUrl, 'media')
             : line.featuredImageUrl,
         customSfxUrl: replaceIfMatched(line.customSfxUrl, 'sfx'),
+        voiceUrl: replaceIfMatched(line.voiceUrl, 'voice'),
       })),
     })),
   };

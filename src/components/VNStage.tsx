@@ -1,9 +1,11 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ImageOff, Play, Sparkles, X } from 'lucide-react';
+import { ChevronDown, ImageOff, Lock, Play, Sparkles, Volume2, X } from 'lucide-react';
 import {
   isBuiltinExpression,
   resolveCharacterImage,
   resolveLineSfxVolume,
+  resolveLineVoiceAdvanceMode,
+  resolveLineVoiceVolume,
   type BackgroundFilter,
   type BuiltinCharacterExpression,
   type CharacterPosition,
@@ -14,6 +16,7 @@ import {
   type VNDialogueLine,
   type VNScene,
   type VNStageCharacter,
+  type VoiceAdvanceMode,
 } from '../types/vn';
 import { getCutoutSpriteUrl } from '../utils/spriteCutout';
 import { vnSound } from '../utils/soundFx';
@@ -502,6 +505,8 @@ interface VNStageProps {
   autoPlay?: boolean;
   soundEnabled?: boolean;
   defaultSfxVolume?: number;
+  defaultVoiceVolume?: number;
+  defaultVoiceAdvanceMode?: VoiceAdvanceMode;
   compact?: boolean;
   canGoNext: boolean;
   nextButtonLabel?: string;
@@ -524,6 +529,8 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
     autoPlay = false,
     soundEnabled = true,
     defaultSfxVolume,
+    defaultVoiceVolume,
+    defaultVoiceAdvanceMode,
     compact = false,
     canGoNext,
     nextButtonLabel = 'Lanjut',
@@ -535,11 +542,18 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
 ) {
   const [revealedCount, setRevealedCount] = useState(0);
   const [bgFailed, setBgFailed] = useState(false);
+  const [voicePlaying, setVoicePlaying] = useState(false);
+  const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
   const textScrollRef = useRef<HTMLDivElement>(null);
   const touchMovedRef = useRef(false);
 
   const fullText = line?.text ?? '';
   const isTyping = revealedCount < fullText.length;
+  const hasLineVoice = Boolean(line?.voiceUrl?.trim());
+  const effectiveVoiceMode = resolveLineVoiceAdvanceMode({ defaultVoiceAdvanceMode }, line);
+  const isVoiceLocked = Boolean(
+    !compact && soundEnabled && hasLineVoice && effectiveVoiceMode === 'lock' && voicePlaying,
+  );
 
   const background = useMemo(
     () => backgrounds.find((b) => b.id === scene.backgroundId) ?? backgrounds[0] ?? null,
@@ -567,12 +581,16 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
     if (textScrollRef.current) {
       textScrollRef.current.scrollTop = 0;
     }
-    if (textSpeed === 'instant' || fullText.length === 0) {
+    if (fullText.length === 0) {
+      setRevealedCount(0);
+      return;
+    }
+    if (textSpeed === 'instant' && (!hasLineVoice || compact)) {
       setRevealedCount(fullText.length);
       return;
     }
     setRevealedCount(0);
-  }, [line?.id, fullText, textSpeed]);
+  }, [line?.id, fullText, textSpeed, hasLineVoice, compact]);
 
   useEffect(() => {
     onTypingStateChange?.(isTyping);
@@ -595,46 +613,112 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
     }
   }, [line?.id, line?.soundEffect, line?.customSfxUrl, line?.sfxVolume, defaultSfxVolume, soundEnabled, compact]);
 
-  // Ensure any lingering ambient SFX stops cleanly when leaving stage
+  // Play optional dialogue Voice Over MP3 and synchronize duration
+  useEffect(() => {
+    setVoiceDurationSec(null);
+    if (compact || !soundEnabled) {
+      vnSound.stopVoiceOver();
+      setVoicePlaying(false);
+      return;
+    }
+    const rawVoiceUrl = line?.voiceUrl?.trim();
+    if (!rawVoiceUrl) {
+      vnSound.stopVoiceOver();
+      setVoicePlaying(false);
+      return;
+    }
+    const effectiveVoiceVol = resolveLineVoiceVolume({ defaultVoiceVolume }, line);
+    void vnSound.playVoiceOver(rawVoiceUrl, {
+      forcePlay: false,
+      volumePercent: effectiveVoiceVol,
+      onDuration: (dur) => {
+        setVoiceDurationSec(dur);
+      },
+      onStateChange: (playing) => {
+        setVoicePlaying(playing);
+        if (!playing) {
+          setRevealedCount((prev) => Math.max(prev, (line?.text ?? '').length));
+        }
+      },
+    });
+  }, [line?.id, line?.voiceUrl, soundEnabled, compact]);
+
+  // Live update active Voice Over volume if adjusted
+  useEffect(() => {
+    if (compact || !soundEnabled) return;
+    const effectiveVoiceVol = resolveLineVoiceVolume({ defaultVoiceVolume }, line);
+    vnSound.setActiveVoiceVolume(effectiveVoiceVol);
+  }, [line?.voiceVolume, defaultVoiceVolume, soundEnabled, compact]);
+
+  // Ensure any lingering ambient SFX or Voice Over stops cleanly when leaving stage
   useEffect(() => {
     return () => {
       vnSound.stopDialogueSfx();
+      vnSound.stopVoiceOver();
     };
   }, []);
 
-  // Typewriter loop
+  // Typewriter loop (auto-syncs to Voice Over duration when present)
   useEffect(() => {
-    if (textSpeed === 'instant' || revealedCount >= fullText.length) return;
-    const ms = SPEED_MS[textSpeed];
+    if (revealedCount >= fullText.length) return;
+    const syncWithVoice = hasLineVoice && !compact && soundEnabled;
+    if (textSpeed === 'instant' && !syncWithVoice) {
+      setRevealedCount(fullText.length);
+      return;
+    }
+    const ms =
+      syncWithVoice && voiceDurationSec && voiceDurationSec > 0.3 && fullText.length > 0
+        ? Math.max(
+            12,
+            Math.min(110, Math.round((voiceDurationSec * 920) / Math.max(1, fullText.length))),
+          )
+        : SPEED_MS[textSpeed] || SPEED_MS.normal;
     const timer = window.setTimeout(() => {
       setRevealedCount((prev) => {
         const next = Math.min(fullText.length, prev + 1);
-        if (soundEnabled && next % 4 === 0 && fullText[next - 1] !== ' ') {
+        if (soundEnabled && !voicePlaying && next % 4 === 0 && fullText[next - 1] !== ' ') {
           vnSound.playTick();
         }
         return next;
       });
     }, ms);
     return () => window.clearTimeout(timer);
-  }, [revealedCount, fullText, textSpeed, soundEnabled]);
+  }, [
+    revealedCount,
+    fullText,
+    textSpeed,
+    soundEnabled,
+    hasLineVoice,
+    compact,
+    voiceDurationSec,
+    voicePlaying,
+  ]);
 
-  // Auto-play advance timer after typing finishes
+  // Auto-play advance timer after typing and voice finish
   useEffect(() => {
-    if (!autoPlay || isTyping || showChoices || !canGoNext || hideUi) return;
+    if (!autoPlay || isTyping || voicePlaying || showChoices || !canGoNext || hideUi) return;
     const readDelay = Math.max(1500, Math.min(4200, fullText.length * 32));
     const timer = window.setTimeout(() => {
       onAdvance();
     }, readDelay);
     return () => window.clearTimeout(timer);
-  }, [autoPlay, isTyping, showChoices, canGoNext, hideUi, fullText.length, onAdvance]);
+  }, [autoPlay, isTyping, voicePlaying, showChoices, canGoNext, hideUi, fullText.length, onAdvance]);
 
   const handleStageInteract = () => {
-    if (hideUi || showChoices) return;
+    if (hideUi || showChoices || isVoiceLocked) return;
     if (isTyping) {
+      if (effectiveVoiceMode === 'cut' && voicePlaying) {
+        vnSound.stopVoiceOver();
+        setVoicePlaying(false);
+      }
       setRevealedCount(fullText.length);
       return;
     }
     if (canGoNext) {
+      if (voicePlaying) {
+        vnSound.stopVoiceOver();
+        setVoicePlaying(false);
+      }
       if (soundEnabled) vnSound.playNext();
       onAdvance();
     }
@@ -814,17 +898,40 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
           }`}
         >
           <div className="max-w-4xl mx-auto">
-            {/* Speaker Nameplate */}
-            {speakerName && (
-              <div className="mb-2 md:mb-1.5 flex items-center gap-2">
-                <div className="inline-flex items-center md:px-3.5 md:py-1 md:rounded-t-md md:rounded-b-sm md:bg-[#0E1117]/95 md:border md:border-white/12 md:shadow-lg">
-                  <span
-                    className="text-sm font-semibold tracking-wide"
-                    style={{ color: speaker?.color ?? '#E8B86D' }}
+            {/* Speaker Nameplate & Voice Status Badge */}
+            {(speakerName || (voicePlaying && !compact)) && (
+              <div className="mb-2 md:mb-1.5 flex items-center gap-2 flex-wrap">
+                {speakerName && (
+                  <div className="inline-flex items-center md:px-3.5 md:py-1 md:rounded-t-md md:rounded-b-sm md:bg-[#0E1117]/95 md:border md:border-white/12 md:shadow-lg">
+                    <span
+                      className="text-sm font-semibold tracking-wide"
+                      style={{ color: speaker?.color ?? '#E8B86D' }}
+                    >
+                      {speakerName}
+                    </span>
+                  </div>
+                )}
+                {voicePlaying && !compact && (
+                  <div
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-medium border shadow-sm ${
+                      isVoiceLocked
+                        ? 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+                        : 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                    }`}
                   >
-                    {speakerName}
-                  </span>
-                </div>
+                    {isVoiceLocked ? (
+                      <>
+                        <Lock className="w-3 h-3 text-amber-300" />
+                        <span>Suara Aktif · Ditahan</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-3 h-3 text-emerald-300 animate-pulse" />
+                        <span>Suara Aktif</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -885,17 +992,28 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
                     e.stopPropagation();
                     handleStageInteract();
                   }}
-                  disabled={!isTyping && !canGoNext}
+                  disabled={isVoiceLocked || (!isTyping && !canGoNext)}
                   className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 px-5 md:px-3.5 py-2 md:py-1.5 rounded-lg md:rounded-md text-xs sm:text-sm md:text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC4C3E] ${
-                    isTyping
-                      ? 'bg-white/10 text-slate-200 hover:bg-white/15'
-                      : canGoNext
-                        ? 'bg-[#DC4C3E] text-white hover:bg-[#C93E31] shadow-sm'
-                        : 'bg-white/5 text-slate-500 cursor-default'
+                    isVoiceLocked
+                      ? 'bg-amber-500/15 text-amber-200 border border-amber-400/30 cursor-not-allowed'
+                      : isTyping
+                        ? 'bg-white/10 text-slate-200 hover:bg-white/15'
+                        : canGoNext
+                          ? 'bg-[#DC4C3E] text-white hover:bg-[#C93E31] shadow-sm'
+                          : 'bg-white/5 text-slate-500 cursor-default'
                   }`}
                 >
-                  <span>{isTyping ? 'Tampilkan' : nextButtonLabel}</span>
-                  {!isTyping && canGoNext && (
+                  {isVoiceLocked && <Lock className="w-3.5 h-3.5 text-amber-300" />}
+                  <span>
+                    {isVoiceLocked
+                      ? 'Mendengarkan...'
+                      : isTyping
+                        ? effectiveVoiceMode === 'cut' && voicePlaying
+                          ? 'Lewati Suara'
+                          : 'Tampilkan'
+                        : nextButtonLabel}
+                  </span>
+                  {!isVoiceLocked && !isTyping && canGoNext && (
                     <ChevronDown className="w-4 h-4 md:w-3.5 md:h-3.5 animate-vn-next" />
                   )}
                 </button>

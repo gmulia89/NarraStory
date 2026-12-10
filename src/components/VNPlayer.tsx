@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BGM_VOICE_DUCK_FACTOR,
   countCoverCharacters,
   groupScenesByChapter,
   resolveSceneBgmVolume,
@@ -130,6 +131,7 @@ export function VNPlayer({
   const [autoPlay, setAutoPlay] = useState(false);
   const [textSpeed, setTextSpeed] = useState<TextSpeed>('normal');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [voiceOverActive, setVoiceOverActive] = useState(false);
   const [musicPausedByUser, setMusicPausedByUser] = useState(false);
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [musicError, setMusicError] = useState<string | null>(null);
@@ -224,11 +226,24 @@ export function VNPlayer({
     vnSound.setEnabled(soundEnabled);
   }, [soundEnabled]);
 
+  useEffect(() => {
+    return vnSound.subscribeVoiceActive((active) => {
+      setVoiceOverActive(active);
+    });
+  }, []);
+
   const activeSceneMusicUrl = (currentScene?.musicUrl ?? '').trim();
   const hasSceneMusic = activeSceneMusicUrl.length > 0;
-  const effectiveBgmVolume = useMemo(
+  const baseBgmVolume = useMemo(
     () => resolveSceneBgmVolume(project, currentScene) / 100,
     [project, currentScene],
+  );
+  const effectiveBgmVolume = useMemo(
+    () =>
+      voiceOverActive
+        ? Math.max(0, Math.min(1, baseBgmVolume * BGM_VOICE_DUCK_FACTOR))
+        : baseBgmVolume,
+    [baseBgmVolume, voiceOverActive],
   );
 
   const currentSceneKey = currentScene ? `${project.id}::${currentScene.id}` : null;
@@ -1249,6 +1264,8 @@ export function VNPlayer({
                   autoPlay={autoPlay}
                   soundEnabled={soundEnabled}
                   defaultSfxVolume={project.defaultSfxVolume}
+                  defaultVoiceVolume={project.defaultVoiceVolume}
+                  defaultVoiceAdvanceMode={project.defaultVoiceAdvanceMode}
                   canGoNext={true}
                   nextButtonLabel={nextLabel}
                   onAdvance={handleAdvance}

@@ -20,6 +20,8 @@ import {
   CHARACTER_EXPRESSIONS,
   DEFAULT_BGM_VOLUME,
   DEFAULT_SFX_VOLUME,
+  DEFAULT_VOICE_ADVANCE_MODE,
+  DEFAULT_VOICE_VOLUME,
   DIALOGUE_SFX_OPTIONS,
   MAX_CUSTOM_EXPRESSIONS,
   MAX_EXPRESSION_LABEL_LENGTH,
@@ -27,6 +29,7 @@ import {
   clampVolumePercent,
   countCoverCharacters,
   isBuiltinExpression,
+  isVoiceAdvanceMode,
   type BackgroundFilter,
   type BuiltinCharacterExpression,
   type CharacterExpression,
@@ -40,6 +43,7 @@ import {
   type VNCustomExpression,
   type VNProject,
   type VNScene,
+  type VoiceAdvanceMode,
 } from '../types/vn';
 import { BUILTIN_ASSETS } from '../data/starterProject';
 import { normalizeAudioUrl, normalizeImageUrl } from '../utils/imageUrl';
@@ -71,6 +75,8 @@ export interface PublishedNovelSummary {
   startSceneId: string;
   defaultBgmVolume?: number;
   defaultSfxVolume?: number;
+  defaultVoiceVolume?: number;
+  defaultVoiceAdvanceMode?: VoiceAdvanceMode;
   status: PublishVisibility;
   sceneCount: number;
   characterCount: number;
@@ -490,6 +496,12 @@ export async function publishNovelProject(
     sceneIdMap.get(project.startSceneId) ?? sceneIdMap.get(limitedScenes[0].id) ?? 'scene-1';
   const defaultBgmVolume = clampVolumePercent(project.defaultBgmVolume, DEFAULT_BGM_VOLUME);
   const defaultSfxVolume = clampVolumePercent(project.defaultSfxVolume, DEFAULT_SFX_VOLUME);
+  const defaultVoiceVolume = clampVolumePercent(project.defaultVoiceVolume, DEFAULT_VOICE_VOLUME);
+  const defaultVoiceAdvanceMode: VoiceAdvanceMode = isVoiceAdvanceMode(
+    project.defaultVoiceAdvanceMode,
+  )
+    ? project.defaultVoiceAdvanceMode
+    : DEFAULT_VOICE_ADVANCE_MODE;
 
   const novelPath = `novels/${novelId}`;
   const novelRef = doc(db, 'novels', novelId);
@@ -565,6 +577,13 @@ export async function publishNovelProject(
           ...(typeof ln.sfxVolume === 'number' && Number.isFinite(ln.sfxVolume)
             ? { sfxVolume: clampVolumePercent(ln.sfxVolume, DEFAULT_SFX_VOLUME) }
             : {}),
+          voiceUrl: sanitizeAudioUrl(ln.voiceUrl),
+          ...(typeof ln.voiceVolume === 'number' && Number.isFinite(ln.voiceVolume)
+            ? { voiceVolume: clampVolumePercent(ln.voiceVolume, DEFAULT_VOICE_VOLUME) }
+            : {}),
+          ...(isVoiceAdvanceMode(ln.voiceAdvanceMode)
+            ? { voiceAdvanceMode: ln.voiceAdvanceMode }
+            : {}),
         };
       });
 
@@ -580,6 +599,8 @@ export async function publishNovelProject(
         startSceneId,
         defaultBgmVolume,
         defaultSfxVolume,
+        defaultVoiceVolume,
+        defaultVoiceAdvanceMode,
         status: options.status,
         sceneCount: limitedScenes.length,
         characterCount: countCoverCharacters(sanitizedChars),
@@ -669,6 +690,8 @@ export async function publishNovelProject(
         startSceneId,
         defaultBgmVolume,
         defaultSfxVolume,
+        defaultVoiceVolume,
+        defaultVoiceAdvanceMode,
         status: options.status,
         sceneCount: limitedScenes.length,
         characterCount: countCoverCharacters(sanitizedChars),
@@ -857,6 +880,14 @@ export async function fetchPublishedNovelFull(novelId: string): Promise<{
         typeof summary.defaultSfxVolume === 'number' && Number.isFinite(summary.defaultSfxVolume)
           ? clampVolumePercent(summary.defaultSfxVolume, DEFAULT_SFX_VOLUME)
           : undefined,
+      defaultVoiceVolume:
+        typeof summary.defaultVoiceVolume === 'number' &&
+        Number.isFinite(summary.defaultVoiceVolume)
+          ? clampVolumePercent(summary.defaultVoiceVolume, DEFAULT_VOICE_VOLUME)
+          : undefined,
+      defaultVoiceAdvanceMode: isVoiceAdvanceMode(summary.defaultVoiceAdvanceMode)
+        ? summary.defaultVoiceAdvanceMode
+        : undefined,
       chapters: Array.isArray(summary.chapters) ? summary.chapters : [],
       characters: summary.characters ?? [],
       backgrounds: summary.backgrounds ?? [],
