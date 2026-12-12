@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/robots.txt",
+      "destination": "/api/robots"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
       "source": "/__/auth/:path*",
       "destination": "https://jsi-resort-1502128008865.firebaseapp.com/__/auth/:path*"
     },

@@ -235,10 +235,15 @@ export function ScriptStudio({
     kind: DriveAssetKind;
     title: string;
     currentUrl?: string;
+    projectId: string;
+    sceneId: string;
+    lineId: string | null;
   } | null>(null);
   const [mediaInputMode, setMediaInputMode] = useState<'photo' | 'youtube'>('photo');
   const [youtubeMediaDraft, setYoutubeMediaDraft] = useState<string>('');
   const driveConnected = useDriveConnected();
+  const activeProjectIdRef = useRef<string>(project.id);
+  activeProjectIdRef.current = project.id;
 
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewSessionRef = useRef<number>(0);
@@ -554,43 +559,81 @@ export function ScriptStudio({
   const applyDriveAssetToTarget = (
     target: 'custom_bg' | 'sfx' | 'voice' | 'media' | 'bgm',
     asset: DriveAssetItem,
+    context: { projectId: string; sceneId: string; lineId: string | null },
   ) => {
+    if (activeProjectIdRef.current !== context.projectId) return;
+
+    const updateCapturedScene = (updater: (scene: VNScene) => VNScene) => {
+      if (!context.sceneId) return;
+      onUpdateProject((prev) => {
+        if (prev.id !== context.projectId) return prev;
+        return {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          scenes: prev.scenes.map((s) => (s.id === context.sceneId ? updater(s) : s)),
+        };
+      });
+    };
+
+    const updateCapturedLine = (updater: (line: VNDialogueLine) => VNDialogueLine) => {
+      if (!context.sceneId || !context.lineId) return;
+      updateCapturedScene((scene) => ({
+        ...scene,
+        lines: scene.lines.map((l) => (l.id === context.lineId ? updater(l) : l)),
+      }));
+    };
+
     const optNote = formatOptimizationNotice(asset.optimization);
     const suffix = optNote ? ` (${optNote})` : '';
+    const isStillOnCapturedLine =
+      activeScene?.id === context.sceneId && activeLine?.id === context.lineId;
+
     if (target === 'custom_bg') {
-      setCustomBgNotice(`Tersimpan dari Drive: ${asset.name}${suffix}`);
-      updateActiveLine((line) => ({
+      if (isStillOnCapturedLine) {
+        setCustomBgNotice(`Tersimpan dari Drive: ${asset.name}${suffix}`);
+      }
+      updateCapturedLine((line) => ({
         ...line,
         customBackgroundUrl: asset.canonicalUrl,
       }));
     } else if (target === 'sfx') {
-      setCustomSfxError(null);
-      setCustomSfxNotice(`SFX terpasang dari Drive: ${asset.name}`);
-      updateActiveLine((line) => ({
+      if (isStillOnCapturedLine) {
+        setCustomSfxError(null);
+        setCustomSfxNotice(`SFX terpasang dari Drive: ${asset.name}`);
+      }
+      updateCapturedLine((line) => ({
         ...line,
         customSfxUrl: asset.canonicalUrl,
       }));
     } else if (target === 'voice') {
-      setVoiceError(null);
-      setVoiceNotice(`Voice Over terpasang dari Drive: ${asset.name}`);
-      updateActiveLine((line) => ({
+      if (isStillOnCapturedLine) {
+        setVoiceError(null);
+        setVoiceNotice(`Voice Over terpasang dari Drive: ${asset.name}`);
+      }
+      updateCapturedLine((line) => ({
         ...line,
         voiceUrl: asset.canonicalUrl,
       }));
-      void handleTestVoiceOver(asset.canonicalUrl);
+      if (isStillOnCapturedLine) {
+        void handleTestVoiceOver(asset.canonicalUrl);
+      }
     } else if (target === 'media') {
-      setMediaInputMode('photo');
-      setYoutubeMediaDraft('');
-      setFeaturedPhotoGdriveNotice(`Foto terpasang dari Drive: ${asset.name}${suffix}`);
-      updateActiveLine((line) => ({
+      if (isStillOnCapturedLine) {
+        setMediaInputMode('photo');
+        setYoutubeMediaDraft('');
+        setFeaturedPhotoGdriveNotice(`Foto terpasang dari Drive: ${asset.name}${suffix}`);
+      }
+      updateCapturedLine((line) => ({
         ...line,
         featuredImageUrl: asset.canonicalUrl,
         featuredImagePosition: line.featuredImagePosition ?? 'center',
       }));
     } else if (target === 'bgm') {
-      stopPreviewMusic();
-      setMusicGdriveNotice(`BGM terpasang dari Drive: ${asset.name}`);
-      updateActiveScene((scene) => ({
+      if (activeScene?.id === context.sceneId) {
+        stopPreviewMusic();
+        setMusicGdriveNotice(`BGM terpasang dari Drive: ${asset.name}`);
+      }
+      updateCapturedScene((scene) => ({
         ...scene,
         musicUrl: asset.canonicalUrl,
       }));
@@ -604,7 +647,16 @@ export function ScriptStudio({
     title: string,
     currentUrl?: string,
   ) => {
-    setDrivePickerState({ target, category, kind, title, currentUrl });
+    setDrivePickerState({
+      target,
+      category,
+      kind,
+      title,
+      currentUrl,
+      projectId: project.id,
+      sceneId: activeScene?.id ?? '',
+      lineId: activeLine?.id ?? null,
+    });
   };
 
   const triggerDirectDriveUpload = (
@@ -633,6 +685,12 @@ export function ScriptStudio({
     e.target.value = '';
     if (!file) return;
 
+    const captureContext = {
+      projectId: project.id,
+      sceneId: activeScene?.id ?? '',
+      lineId: activeLine?.id ?? null,
+    };
+
     setDriveUploadingTarget(target);
     if (target === 'custom_bg') setCustomBgNotice(null);
     if (target === 'sfx') {
@@ -656,11 +714,21 @@ export function ScriptStudio({
         file,
         fileName: file.name,
       });
-      applyDriveAssetToTarget(target, uploaded);
+      if (activeProjectIdRef.current !== captureContext.projectId) return;
+      applyDriveAssetToTarget(target, uploaded, captureContext);
     } catch (err) {
+      if (activeProjectIdRef.current !== captureContext.projectId) return;
       const msg = err instanceof Error ? err.message : 'Gagal mengunggah file ke Google Drive.';
       if (err instanceof DriveAuthError) {
-        openDrivePickerFor(target, category, kind, title);
+        setDrivePickerState({
+          target,
+          category,
+          kind,
+          title,
+          projectId: captureContext.projectId,
+          sceneId: captureContext.sceneId,
+          lineId: captureContext.lineId,
+        });
       }
       if (target === 'sfx') setCustomSfxError(msg);
       else if (target === 'voice') setVoiceError(msg);
@@ -868,11 +936,16 @@ export function ScriptStudio({
 
   const handleDeleteLine = (idx: number) => {
     if (!activeScene || activeScene.lines.length <= 1) return;
+    const nextLen = activeScene.lines.length - 1;
     updateActiveScene((scene) => ({
       ...scene,
       lines: scene.lines.filter((_, i) => i !== idx),
     }));
-    setSelectedLineIndex(Math.max(0, idx - 1));
+    if (idx < safeLineIndex) {
+      setSelectedLineIndex(Math.max(0, safeLineIndex - 1));
+    } else if (idx === safeLineIndex) {
+      setSelectedLineIndex(Math.max(0, Math.min(idx, nextLen - 1)));
+    }
   };
 
   const handleToggleStageCharacter = (charId: string) => {
@@ -996,7 +1069,7 @@ export function ScriptStudio({
   const hasActiveCustomBg = Boolean(activeLine?.customBackgroundUrl?.trim());
   const hasActiveEffectsOrSfx = Boolean(
     activeLine &&
-      (activeLine.effect !== 'none' ||
+      ((activeLine.effect ?? 'none') !== 'none' ||
         (activeLine.soundEffect && activeLine.soundEffect !== 'none') ||
         Boolean(activeLine.customSfxUrl?.trim()) ||
         Boolean(activeLine.voiceUrl?.trim())),
@@ -1217,7 +1290,7 @@ export function ScriptStudio({
                         <p className="text-xs text-slate-300 line-clamp-2 mt-0.5 leading-snug">
                           {ln.text || '(Kosong)'}
                         </p>
-                        {(ln.effect !== 'none' ||
+                        {((ln.effect ?? 'none') !== 'none' ||
                           Boolean(ln.customBackgroundUrl?.trim()) ||
                           Boolean(ln.featuredImageUrl?.trim()) ||
                           Boolean(ln.voiceUrl?.trim()) ||
@@ -1227,7 +1300,7 @@ export function ScriptStudio({
                             {ln.customBackgroundUrl?.trim() && (
                               <span className="text-amber-300">Latar Kustom</span>
                             )}
-                            {ln.effect !== 'none' && (
+                            {(ln.effect ?? 'none') !== 'none' && (
                               <span>
                                 {STAGE_EFFECTS.find((ef) => ef.value === ln.effect)?.label ?? ln.effect}
                               </span>
@@ -1905,9 +1978,17 @@ export function ScriptStudio({
                                 <div className="w-6 h-8 rounded overflow-hidden bg-[#0E1117] border border-white/10 shrink-0 flex items-center justify-center">
                                   {resolvedThumb.url ? (
                                     <img
-                                      src={resolvedThumb.url}
+                                      src={resolvePlayableImageUrl(resolvedThumb.url)}
                                       alt={char.name}
                                       referrerPolicy="no-referrer"
+                                      onError={(e) => {
+                                        const fallback = getGoogleDriveFallbackUrl(
+                                          e.currentTarget.src,
+                                        );
+                                        if (fallback && e.currentTarget.src !== fallback) {
+                                          e.currentTarget.src = fallback;
+                                        }
+                                      }}
                                       className="w-full h-full object-cover object-top"
                                     />
                                   ) : (
@@ -2239,7 +2320,7 @@ export function ScriptStudio({
                           />
                         </div>
                         <select
-                          value={activeLine.effect}
+                          value={activeLine.effect ?? 'none'}
                           onChange={(e) =>
                             updateActiveLine((line) => ({
                               ...line,
@@ -3113,9 +3194,17 @@ export function ScriptStudio({
                                   }`}
                                 >
                                   <img
-                                    src={asset.url}
+                                    src={resolvePlayableImageUrl(asset.url)}
                                     alt={asset.label}
                                     referrerPolicy="no-referrer"
+                                    onError={(e) => {
+                                      const fallback = getGoogleDriveFallbackUrl(
+                                        e.currentTarget.src,
+                                      );
+                                      if (fallback && e.currentTarget.src !== fallback) {
+                                        e.currentTarget.src = fallback;
+                                      }
+                                    }}
                                     className="w-5 h-5 rounded object-cover shrink-0 bg-black/40"
                                   />
                                   <span className="truncate">{asset.label}</span>
@@ -4372,7 +4461,13 @@ export function ScriptStudio({
           acceptKind={drivePickerState.kind}
           title={drivePickerState.title}
           currentUrl={drivePickerState.currentUrl}
-          onSelect={(asset) => applyDriveAssetToTarget(drivePickerState.target, asset)}
+          onSelect={(asset) =>
+            applyDriveAssetToTarget(drivePickerState.target, asset, {
+              projectId: drivePickerState.projectId,
+              sceneId: drivePickerState.sceneId,
+              lineId: drivePickerState.lineId,
+            })
+          }
           onClose={() => setDrivePickerState(null)}
         />
       )}

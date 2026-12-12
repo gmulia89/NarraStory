@@ -482,26 +482,39 @@ export async function uploadAssetToDrive(options: {
       throw new DriveAuthError();
     }
 
-    const uploadUrl = initResp.headers.get('Location');
-    if (initResp.ok && uploadUrl) {
-      const putResp = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': mimeType,
-        },
-        body: file,
-      });
-
-      if (putResp.status === 401) {
-        clearDriveAccessToken();
-        clearDriveFolderCache();
-        throw new DriveAuthError();
+    if (!initResp.ok) {
+      let detail = `Gagal menginisiasi unggah ke Google Drive (status ${initResp.status}).`;
+      try {
+        const err = (await initResp.json()) as { error?: { message?: string } };
+        if (err?.error?.message) detail = err.error.message;
+      } catch {
+        // Ignore parse error
       }
-      if (!putResp.ok) {
-        throw new Error(`Gagal mengunggah file ke Google Drive (status ${putResp.status}).`);
-      }
-      uploaded = (await putResp.json()) as DriveFileRecord;
+      throw new Error(detail);
     }
+
+    const uploadUrl = initResp.headers.get('Location');
+    if (!uploadUrl) {
+      throw new Error('Google Drive tidak mengembalikan tautan sesi unggah resumable.');
+    }
+
+    const putResp = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': mimeType,
+      },
+      body: file,
+    });
+
+    if (putResp.status === 401) {
+      clearDriveAccessToken();
+      clearDriveFolderCache();
+      throw new DriveAuthError();
+    }
+    if (!putResp.ok) {
+      throw new Error(`Gagal mengunggah file ke Google Drive (status ${putResp.status}).`);
+    }
+    uploaded = (await putResp.json()) as DriveFileRecord;
   }
 
   if (!uploaded) {

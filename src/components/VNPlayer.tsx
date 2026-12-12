@@ -123,6 +123,10 @@ export function VNPlayer({
   const viewedBeatsRef = useRef<Set<string>>(new Set());
   const visitedScenesRef = useRef<Set<string>>(new Set());
   const readSubmittedRef = useRef(false);
+  const readSubmitInFlightRef = useRef(false);
+  const activeNovelIdRef = useRef<string | null>(publishedSummary?.id ?? null);
+  const toastTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [likeBusy, setLikeBusy] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
@@ -218,8 +222,25 @@ export function VNPlayer({
   }, [gameState, project.id]);
 
   const notify = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToastMsg(msg);
-    window.setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2200);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 2200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -752,6 +773,8 @@ export function VNPlayer({
     viewedBeatsRef.current = new Set();
     visitedScenesRef.current = new Set();
     readSubmittedRef.current = false;
+    readSubmitInFlightRef.current = false;
+    activeNovelIdRef.current = publishedSummary?.id ?? null;
 
     if (!publishedSummary) return;
 
@@ -799,7 +822,7 @@ export function VNPlayer({
 
   // Trigger qualified read counter once min reading time (15s) & progress (3+ dialogs or 2+ scenes/ending) are met
   useEffect(() => {
-    if (!publishedSummary || readSubmittedRef.current) return;
+    if (!publishedSummary || readSubmittedRef.current || readSubmitInFlightRef.current) return;
     const beats = viewedBeatsRef.current.size;
     const scenesCount = visitedScenesRef.current.size;
     const reachedProgress =
@@ -807,14 +830,28 @@ export function VNPlayer({
     const reachedTime = activeReadSeconds >= MIN_READ_SECONDS;
 
     if (reachedTime && reachedProgress) {
-      readSubmittedRef.current = true;
+      const targetNovelId = publishedSummary.id;
+      readSubmitInFlightRef.current = true;
       const reportedDialogs = Math.max(MIN_READ_DIALOGS, beats);
-      recordNovelRead(publishedSummary.id, activeReadSeconds, reportedDialogs).then((res) => {
-        setReadQualified(true);
-        if (res.counted) {
-          setReadCount((c) => c + 1);
-        }
-      });
+      void recordNovelRead(targetNovelId, activeReadSeconds, reportedDialogs)
+        .then((res) => {
+          if (activeNovelIdRef.current !== targetNovelId) return;
+          if (res.counted || res.alreadyRead) {
+            readSubmittedRef.current = true;
+            setReadQualified(true);
+            if (res.counted) {
+              setReadCount((c) => c + 1);
+            }
+          }
+        })
+        .catch(() => {
+          // Allow retry on subsequent reading progress if request fails
+        })
+        .finally(() => {
+          if (activeNovelIdRef.current === targetNovelId) {
+            readSubmitInFlightRef.current = false;
+          }
+        });
     }
   }, [publishedSummary, activeReadSeconds, gameState, lineIndex, currentSceneId]);
 
@@ -864,7 +901,13 @@ export function VNPlayer({
       await navigator.clipboard.writeText(buildShareUrl(publishedSummary.id));
       setLinkCopied(true);
       notify('Tautan novel disalin ke papan klip');
-      window.setTimeout(() => setLinkCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setLinkCopied(false);
+      }, 2000);
     } catch {
       // Ignore
     }
@@ -1688,9 +1731,15 @@ export function VNPlayer({
                   <div className="w-24 aspect-video rounded overflow-hidden bg-[#181E29] shrink-0 border border-white/8">
                     {slot?.backgroundUrl ? (
                       <img
-                        src={slot.backgroundUrl}
+                        src={resolvePlayableImageUrl(slot.backgroundUrl)}
                         alt={slot.sceneTitle}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const fallback = getGoogleDriveFallbackUrl(e.currentTarget.src);
+                          if (fallback && e.currentTarget.src !== fallback) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
                         className="w-full h-full object-cover"
                       />
                     ) : (

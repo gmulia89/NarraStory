@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookOpen,
@@ -68,6 +68,15 @@ export function PublicGallery({
   const [chaptersError, setChaptersError] = useState<string | null>(null);
   const [chapterFilter, setChapterFilter] = useState<string>('all');
   const [playingVideoNovelId, setPlayingVideoNovelId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const effectiveTab = isOwner ? tab : 'public';
 
@@ -163,7 +172,13 @@ export function PublicGallery({
     try {
       await navigator.clipboard.writeText(buildShareUrl(novelId));
       setCopiedId(novelId);
-      window.setTimeout(() => setCopiedId((prev) => (prev === novelId ? null : prev)), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedId((prev) => (prev === novelId ? null : prev));
+      }, 2000);
     } catch {
       // Ignore clipboard failures
     }
@@ -385,9 +400,11 @@ export function PublicGallery({
                           </span>
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
+                        <a
+                          href={buildShareUrl(novel.id)}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                            e.preventDefault();
                             setPlayingVideoNovelId(null);
                             onPlayPublished(novel.id);
                           }}
@@ -405,7 +422,18 @@ export function PublicGallery({
                       className="text-lg font-semibold text-white leading-snug line-clamp-1"
                       style={{ fontFamily: 'var(--font-display)' }}
                     >
-                      {novel.title}
+                      <a
+                        href={buildShareUrl(novel.id)}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                          e.preventDefault();
+                          setPlayingVideoNovelId(null);
+                          onPlayPublished(novel.id);
+                        }}
+                        className="hover:text-[#E8B86D] transition-colors"
+                      >
+                        {novel.title}
+                      </a>
                     </h2>
                     <p className="text-xs text-slate-400 mt-1 line-clamp-2 leading-relaxed">
                       {novel.subtitle || 'Visual novel interaktif di Narra Story.'}
@@ -428,9 +456,11 @@ export function PublicGallery({
                   <div className="space-y-2.5 pt-3 border-t border-white/8">
                     {/* Row 1: Primary Reader Actions */}
                     <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
+                      <a
+                        href={buildShareUrl(novel.id)}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                          e.preventDefault();
                           setPlayingVideoNovelId(null);
                           onPlayPublished(novel.id);
                         }}
@@ -438,7 +468,7 @@ export function PublicGallery({
                       >
                         <Play className="w-3.5 h-3.5 fill-current shrink-0" />
                         <span>Mainkan</span>
-                      </button>
+                      </a>
 
                       <button
                         type="button"

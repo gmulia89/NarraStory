@@ -17,6 +17,7 @@ export function getCutoutSpriteUrl(imageUrl: string): Promise<string> {
   const promise = new Promise<string>((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
 
     img.onload = () => {
       try {

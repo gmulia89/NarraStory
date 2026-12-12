@@ -550,6 +550,7 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
   const fullText = line?.text ?? '';
   const isTyping = revealedCount < fullText.length;
   const hasLineVoice = Boolean(line?.voiceUrl?.trim());
+  const syncWithVoice = hasLineVoice && !compact && soundEnabled;
   const effectiveVoiceMode = resolveLineVoiceAdvanceMode({ defaultVoiceAdvanceMode }, line);
   const isVoiceLocked = Boolean(
     !compact && soundEnabled && hasLineVoice && effectiveVoiceMode === 'lock' && voicePlaying,
@@ -585,12 +586,12 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
       setRevealedCount(0);
       return;
     }
-    if (textSpeed === 'instant' && (!hasLineVoice || compact)) {
+    if (textSpeed === 'instant' && !syncWithVoice) {
       setRevealedCount(fullText.length);
       return;
     }
     setRevealedCount(0);
-  }, [line?.id, fullText, textSpeed, hasLineVoice, compact]);
+  }, [line?.id, fullText, textSpeed, syncWithVoice]);
 
   useEffect(() => {
     onTypingStateChange?.(isTyping);
@@ -615,32 +616,49 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
 
   // Play optional dialogue Voice Over MP3 and synchronize duration
   useEffect(() => {
+    let cancelled = false;
     setVoiceDurationSec(null);
     if (compact || !soundEnabled) {
       vnSound.stopVoiceOver();
       setVoicePlaying(false);
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
     const rawVoiceUrl = line?.voiceUrl?.trim();
     if (!rawVoiceUrl) {
       vnSound.stopVoiceOver();
       setVoicePlaying(false);
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
     const effectiveVoiceVol = resolveLineVoiceVolume({ defaultVoiceVolume }, line);
+    const lineTextLength = fullText.length;
     void vnSound.playVoiceOver(rawVoiceUrl, {
       forcePlay: false,
       volumePercent: effectiveVoiceVol,
       onDuration: (dur) => {
-        setVoiceDurationSec(dur);
+        if (!cancelled) {
+          setVoiceDurationSec(dur);
+        }
       },
       onStateChange: (playing) => {
-        setVoicePlaying(playing);
-        if (!playing) {
-          setRevealedCount((prev) => Math.max(prev, (line?.text ?? '').length));
+        if (!cancelled) {
+          setVoicePlaying(playing);
+        }
+      },
+      onNaturalEnd: () => {
+        if (!cancelled) {
+          setRevealedCount((prev) => Math.max(prev, lineTextLength));
         }
       },
     });
+
+    return () => {
+      cancelled = true;
+      vnSound.stopVoiceOver();
+    };
   }, [line?.id, line?.voiceUrl, soundEnabled, compact]);
 
   // Live update active Voice Over volume if adjusted
@@ -661,7 +679,6 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
   // Typewriter loop (auto-syncs to Voice Over duration when present)
   useEffect(() => {
     if (revealedCount >= fullText.length) return;
-    const syncWithVoice = hasLineVoice && !compact && soundEnabled;
     if (textSpeed === 'instant' && !syncWithVoice) {
       setRevealedCount(fullText.length);
       return;
@@ -688,8 +705,7 @@ export const VNStage = forwardRef<VNStageHandle, VNStageProps>(function VNStage(
     fullText,
     textSpeed,
     soundEnabled,
-    hasLineVoice,
-    compact,
+    syncWithVoice,
     voiceDurationSec,
     voicePlaying,
   ]);

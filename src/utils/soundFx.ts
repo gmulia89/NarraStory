@@ -162,6 +162,7 @@ class VNSoundEngine {
       volumePercent?: number;
       onDuration?: (durationSec: number) => void;
       onStateChange?: (playing: boolean) => void;
+      onNaturalEnd?: () => void;
     },
   ): Promise<{ ok: boolean; durationSec?: number; error?: string }> {
     const trimmed = (rawUrl ?? '').trim();
@@ -272,6 +273,7 @@ class VNSoundEngine {
           this.activeVoiceStateCallback = null;
           this.setVoiceActive(false);
           options?.onStateChange?.(false);
+          options?.onNaturalEnd?.();
         }
       });
 

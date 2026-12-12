@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { BookOpen, CheckCircle2, HardDrive, Loader2, LogIn, LogOut } from 'lucide-react';
 import { auth, connectGoogleDrive, signInWithGoogle, signOutUser } from './firebase';
@@ -22,6 +22,7 @@ import {
   setNovelIdInUrl,
   type PublishedNovelSummary,
 } from './services/novelCloudService';
+import { syncClientSeoHead } from './utils/seoClient';
 import { ScriptStudio } from './components/ScriptStudio';
 import { VNPlayer } from './components/VNPlayer';
 import { CharacterStudio } from './components/CharacterStudio';
@@ -75,6 +76,7 @@ export default function App() {
   const [loadingSharedNovel, setLoadingSharedNovel] = useState(false);
   const [sharedLoadError, setSharedLoadError] = useState<string | null>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);
+  const openNovelReqIdRef = useRef(0);
 
   const isOwner = isOwnerUser(user);
 
@@ -115,47 +117,85 @@ export default function App() {
     }
   }, [projects, project.id, isOwner]);
 
-  const openPublishedNovel = useCallback(async (novelId: string, targetSceneId?: string) => {
-    setLoadingSharedNovel(true);
-    setSharedLoadError(null);
-    setActiveView('play');
-    setNovelIdInUrl(novelId);
-    try {
-      const loaded = await fetchPublishedNovelFull(novelId);
-      if (!loaded) {
+  const openPublishedNovel = useCallback(
+    async (
+      novelId: string,
+      targetSceneId?: string,
+      options?: { pushHistory?: boolean },
+    ) => {
+      const reqId = ++openNovelReqIdRef.current;
+      setLoadingSharedNovel(true);
+      setSharedLoadError(null);
+      setActiveView('play');
+      setNovelIdInUrl(novelId, options?.pushHistory ?? true);
+      try {
+        const loaded = await fetchPublishedNovelFull(novelId);
+        if (openNovelReqIdRef.current !== reqId) return;
+        if (!loaded) {
+          setReaderNovel(null);
+          setSharedLoadError(
+            'Visual novel dengan tautan ini tidak ditemukan atau sudah ditarik oleh penulisnya.',
+          );
+        } else {
+          const hasTarget =
+            Boolean(targetSceneId) &&
+            loaded.project.scenes.some((sc) => sc.id === targetSceneId);
+          const resolvedSceneId = hasTarget
+            ? targetSceneId!
+            : loaded.project.startSceneId || loaded.project.scenes[0]?.id;
+          setReaderNovel(loaded);
+          setPlayLaunchConfig((prev) => ({
+            sceneId: resolvedSceneId,
+            immediate: hasTarget,
+            runKey: prev.runKey + 1,
+          }));
+        }
+      } catch {
+        if (openNovelReqIdRef.current !== reqId) return;
         setReaderNovel(null);
-        setSharedLoadError(
-          'Visual novel dengan tautan ini tidak ditemukan atau sudah ditarik oleh penulisnya.',
-        );
-      } else {
-        const hasTarget =
-          Boolean(targetSceneId) &&
-          loaded.project.scenes.some((sc) => sc.id === targetSceneId);
-        const resolvedSceneId = hasTarget
-          ? targetSceneId!
-          : loaded.project.startSceneId || loaded.project.scenes[0]?.id;
-        setReaderNovel(loaded);
-        setPlayLaunchConfig((prev) => ({
-          sceneId: resolvedSceneId,
-          immediate: hasTarget,
-          runKey: prev.runKey + 1,
-        }));
+        setSharedLoadError('Gagal memuat visual novel terpublikasi. Coba muat ulang halaman.');
+      } finally {
+        if (openNovelReqIdRef.current === reqId) {
+          setLoadingSharedNovel(false);
+        }
       }
-    } catch {
-      setReaderNovel(null);
-      setSharedLoadError('Gagal memuat visual novel terpublikasi. Coba muat ulang halaman.');
-    } finally {
-      setLoadingSharedNovel(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
-  // Automatically open shared reader link (?novel=<id>) on page load
+  // Automatically open shared reader link (?novel=<id>) on page load & sync browser Back/Forward
   useEffect(() => {
     const urlNovelId = getNovelIdFromUrl();
     if (urlNovelId) {
-      void openPublishedNovel(urlNovelId);
+      void openPublishedNovel(urlNovelId, undefined, { pushHistory: false });
     }
   }, [openPublishedNovel]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const urlNovelId = getNovelIdFromUrl();
+      if (urlNovelId) {
+        void openPublishedNovel(urlNovelId, undefined, { pushHistory: false });
+      } else {
+        openNovelReqIdRef.current += 1;
+        setLoadingSharedNovel(false);
+        setReaderNovel(null);
+        setSharedLoadError(null);
+        setActiveView('gallery');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [openPublishedNovel]);
+
+  // Keep document title, meta tags, canonical URL, and JSON-LD synchronized with active view
+  useEffect(() => {
+    syncClientSeoHead({
+      activeView,
+      readerNovel: readerNovel?.summary ?? null,
+      sharedLoadError,
+    });
+  }, [activeView, readerNovel, sharedLoadError]);
 
   const handleLogin = async () => {
     setAuthBusy(true);
@@ -255,10 +295,13 @@ export default function App() {
             updatedAt: new Date().toISOString(),
           };
 
+    openNovelReqIdRef.current += 1;
+    setLoadingSharedNovel(false);
     setProjects((prev) => [created, ...prev]);
     setActiveProjectId(created.id);
     setSelectedSceneId(created.startSceneId || created.scenes[0]?.id || '');
     setReaderNovel(null);
+    setSharedLoadError(null);
     setNovelIdInUrl(null);
     setActiveView('script');
   };
@@ -289,6 +332,8 @@ export default function App() {
 
   const handlePlayLocalFromTitle = () => {
     if (!isOwner) return;
+    openNovelReqIdRef.current += 1;
+    setLoadingSharedNovel(false);
     setReaderNovel(null);
     setSharedLoadError(null);
     setNovelIdInUrl(null);
@@ -302,6 +347,8 @@ export default function App() {
 
   const handlePlayLocalFromScene = (sceneId: string) => {
     if (!isOwner) return;
+    openNovelReqIdRef.current += 1;
+    setLoadingSharedNovel(false);
     setReaderNovel(null);
     setSharedLoadError(null);
     setNovelIdInUrl(null);
@@ -315,9 +362,11 @@ export default function App() {
 
   const handleLoadPublishedIntoStudio = async (novelId: string) => {
     if (!isOwner) return;
+    const reqId = ++openNovelReqIdRef.current;
+    setLoadingSharedNovel(false);
     try {
       const loaded = await fetchPublishedNovelFull(novelId);
-      if (!loaded) return;
+      if (openNovelReqIdRef.current !== reqId || !loaded) return;
       const editable: VNProject = {
         ...loaded.project,
         publishedNovelId: loaded.summary.id,
@@ -341,6 +390,7 @@ export default function App() {
       setActiveProjectId(existingMatch?.id ?? editable.id);
       setSelectedSceneId(editable.startSceneId || editable.scenes[0]?.id || '');
       setReaderNovel(null);
+      setSharedLoadError(null);
       setNovelIdInUrl(null);
       setActiveView('script');
     } catch {
@@ -385,9 +435,11 @@ export default function App() {
     if ((target === 'script' || target === 'characters' || target === 'backgrounds') && !isOwner) {
       return;
     }
+    openNovelReqIdRef.current += 1;
+    setLoadingSharedNovel(false);
     setReaderNovel(null);
     setSharedLoadError(null);
-    setNovelIdInUrl(null);
+    setNovelIdInUrl(null, target === 'gallery');
     setActiveView(target);
   };
 

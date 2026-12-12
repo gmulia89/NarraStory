@@ -197,7 +197,7 @@ export function getNovelIdFromUrl(): string | null {
   return id;
 }
 
-export function setNovelIdInUrl(novelId: string | null) {
+export function setNovelIdInUrl(novelId: string | null, push = false) {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
   if (novelId) {
@@ -205,7 +205,13 @@ export function setNovelIdInUrl(novelId: string | null) {
   } else {
     url.searchParams.delete('novel');
   }
-  window.history.replaceState({}, '', url.toString());
+  const nextHref = url.toString();
+  if (nextHref === window.location.href) return;
+  if (push) {
+    window.history.pushState({}, '', nextHref);
+  } else {
+    window.history.replaceState({}, '', nextHref);
+  }
 }
 
 /**
